@@ -1,0 +1,15 @@
+.runtime/
+**/bin/
+**/obj/
+.vs/
+.idea/
+*.user
+*.suo
+*.log
+.env*
+*.pem
+*.key
+*.pfx
+datasets/
+annotations/
+models/

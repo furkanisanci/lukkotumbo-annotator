@@ -1,0 +1,35 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:views="using:Annotator.Views" x:Class="Annotator.Views.WorkspaceView">
+ <UserControl.Styles>
+  <Style Selector="Button"><Setter Property="Padding" Value="9,6"/><Setter Property="Margin" Value="2"/><Setter Property="FontSize" Value="12"/></Style>
+  <Style Selector="TextBlock"><Setter Property="Foreground" Value="#CCD5DF"/></Style>
+  <Style Selector="ListBoxItem:selected /template/ ContentPresenter"><Setter Property="Background" Value="#345955"/></Style>
+ </UserControl.Styles>
+ <Grid RowDefinitions="Auto,Auto,*,Auto" Background="#111822">
+  <Border Background="#1A2532" Padding="12,8"><Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto">
+   <TextBlock Text="LukkoTumbo" FontWeight="SemiBold" FontSize="16" VerticalAlignment="Center"/>
+   <TextBlock Grid.Column="1" Text="OFFLINE" Foreground="#77AAA5" Margin="12,0" VerticalAlignment="Center" FontSize="11"/>
+   <TextBlock Grid.Column="2" Name="ManifestName" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+   <Button Grid.Column="3" Name="ManifestMenu" Content="Open manifest"><Button.Flyout><Flyout><StackPanel Width="420" Spacing="8"><TextBlock Text="Project-relative manifest path"/><TextBox Name="ManifestPath"/><Button Name="OpenManifest" Content="Open"/></StackPanel></Flyout></Button.Flyout></Button>
+   <TextBlock Grid.Column="4" Name="SaveStatus" Margin="12,0,0,0" VerticalAlignment="Center" Foreground="#77AAA5"/>
+  </Grid></Border>
+  <TextBlock Grid.Row="1" Name="Status" Margin="12,6" TextWrapping="Wrap" FontSize="12"/>
+  <Grid Grid.Row="2" ColumnDefinitions="220,*,260">
+   <Grid RowDefinitions="Auto,Auto,*" Background="#17212D" Margin="0,0,6,0"><TextBox Name="Search" PlaceholderText="Search image ID" Margin="8"/><ComboBox Grid.Row="1" Name="ReviewFilter" HorizontalAlignment="Stretch" Margin="8,0,8,8"/><ListBox Grid.Row="2" Name="ImageList" FontSize="12" Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Disabled"><ListBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Title}" ToolTip.Tip="{Binding Details}" TextTrimming="CharacterEllipsis"/></DataTemplate></ListBox.ItemTemplate></ListBox></Grid>
+   <Grid Grid.Column="1" RowDefinitions="Auto,*"><WrapPanel Margin="4">
+    <TextBlock Text="Select" VerticalAlignment="Center" Margin="4"/><Button Name="SelectMode" Content="Edit"/>
+    <TextBlock Text="Polygon" VerticalAlignment="Center" Margin="8,0,4,0"/><Button Name="NewPolygon" Content="New · N"/>
+    <TextBlock Text="SAM" VerticalAlignment="Center" Margin="8,0,4,0"/><Button Name="SamBox" Content="Box"/><Button Name="SamSelected" Content="Selected"/>
+    <TextBlock Text="History" VerticalAlignment="Center" Margin="8,0,4,0"/><Button Name="Undo" Content="↶" ToolTip.Tip="Undo · Ctrl+Z"/><Button Name="Redo" Content="↷" ToolTip.Tip="Redo · Ctrl+Y"/><Button Name="Fit" Content="Fit · F"/>
+    <Button Content="View / more"><Button.Flyout><Flyout><StackPanel Spacing="8" Width="200"><Button Name="Masks" Content="Toggle overlay · O"/><Button Name="Boxes" Content="Toggle boxes"/><TextBlock Text="Mask opacity"/><Slider Name="MaskOpacitySlider" Minimum="0" Maximum="1" Value="0.30"/><Button Name="DeletePolygon" Content="Delete instance"/></StackPanel></Flyout></Button.Flyout></Button>
+   </WrapPanel><views:AnnotationEditor Grid.Row="1" Name="Editor"/></Grid>
+   <Border Grid.Column="2" Background="#17212D" Padding="12" Margin="6,0,0,0"><ScrollViewer HorizontalScrollBarVisibility="Disabled"><StackPanel Spacing="10">
+    <TextBlock Text="INSPECTOR" FontSize="11" Foreground="#77AAA5"/><TextBlock Name="InstanceInfo" TextWrapping="Wrap"/>
+    <ComboBox Name="ClassSelector" HorizontalAlignment="Stretch"/><Button Name="SetClass" Content="Apply class to instance"/>
+    <TextBlock Name="RecordInfo" TextWrapping="Wrap" FontSize="12"/><TextBox Name="Reviewer" PlaceholderText="Reviewer · approval required"/>
+    <Button Name="Draft" Content="Save Draft · Ctrl+S" HorizontalAlignment="Stretch" Background="#345955"/><Button Name="Corrected" Content="Mark corrected" HorizontalAlignment="Stretch"/><Button Name="Reject" Content="Reject / hold" HorizontalAlignment="Stretch"/><Button Name="Approve" Content="Approve for training" HorizontalAlignment="Stretch"/>
+    <TextBlock Name="ApprovalReason" TextWrapping="Wrap" FontSize="11"/><TextBlock Text="Local revisions only. Draft does not approve or publish data." TextWrapping="Wrap" FontSize="11"/><TextBlock Name="RevisionInfo" TextWrapping="Wrap" FontSize="11"/>
+   </StackPanel></ScrollViewer></Border>
+  </Grid>
+  <Border Grid.Row="3" Background="#1A2532" Padding="8,5"><Grid ColumnDefinitions="Auto,*,Auto"><StackPanel Orientation="Horizontal"><Button Name="Previous" Content="←"/><Button Name="Next" Content="→"/><TextBlock Name="Position" VerticalAlignment="Center" Margin="8,0"/></StackPanel><TextBlock Grid.Column="1" Name="ToolState" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/><TextBlock Grid.Column="2" Text="← → browse · F fit · N polygon · Esc cancel · Ctrl+S save" FontSize="11" VerticalAlignment="Center"/></Grid></Border>
+ </Grid>
+</UserControl>
