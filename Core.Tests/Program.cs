@@ -1,6 +1,7 @@
 using LukkoTumbo.Core;
 using System.Text.Json;
 
+if(V12CoreChecks.HandleWorker(args))return;
 int passed=0;
 void Test(string name,Action check){check();passed++;Console.WriteLine("PASS "+name);}
 void Assert(bool condition){if(!condition)throw new Exception("Assertion failed");}
@@ -78,4 +79,5 @@ Test("invalid geometry latest revision falls back",()=>{
  using(var f=new FileStream(Path.Combine(Path.GetDirectoryName(file)!,"v00000002.json"),FileMode.CreateNew))JsonSerializer.Serialize(f,invalid,JsonData.Options);
  Assert(store.LoadLatest(source).AnnotationVersion==1);
 });
+passed+=V12CoreChecks.Run();
 Console.WriteLine($"CORE TESTS: {passed} passed. Dataset integration checks run only when supplied; persistence used isolated fixtures; no real annotation approved.");

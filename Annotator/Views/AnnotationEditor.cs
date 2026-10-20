@@ -13,6 +13,9 @@ public sealed class AnnotationEditor : Control
 {
     public WorkspaceViewModel? Workspace { get; set; }
     public Bitmap? CurrentImage { get; private set; }
+    Bitmap? rawOverlay;
+    string rawOverlayPath="";
+    public bool ShowRawMask { get; set; }=false;
     public Viewport View { get; }=new();
     public bool ShowMasks { get; set; }=true;
     public bool ShowBoxes { get; set; }=true;
@@ -30,22 +33,33 @@ public sealed class AnnotationEditor : Control
     NPoint? boxStart,boxEnd;
     bool fitPending=true;
     public AnnotationEditor(){Focusable=true;ClipToBounds=true;}
+    public void ClearImage()
+    {rawOverlay?.Dispose();rawOverlay=null;rawOverlayPath="";CurrentImage?.Dispose();CurrentImage=null;CancelDrawing();InvalidateVisual();}
     public void OpenImage(string file)
     {
-        CurrentImage?.Dispose();using(var stream=File.OpenRead(file))CurrentImage=WriteableBitmap.Decode(stream);
+        Bitmap next;using(var stream=File.OpenRead(file))next=WriteableBitmap.Decode(stream);
+        rawOverlay?.Dispose();rawOverlay=null;rawOverlayPath="";
+        CurrentImage?.Dispose();CurrentImage=next;
         CancelDrawing();vertex=-1;panning=false;fitPending=true;FitImage();InvalidateVisual();
     }
     public void FitImage()
     {if(CurrentImage!=null&&Bounds.Width>0&&Bounds.Height>0){View.Fit(Bounds.Width,Bounds.Height,CurrentImage.PixelSize.Width,CurrentImage.PixelSize.Height);fitPending=false;}InvalidateVisual();}
     protected override void OnSizeChanged(SizeChangedEventArgs e){base.OnSizeChanged(e);if(fitPending)FitImage();}
     public void BeginPolygon(){Mode="polygon";drawing.Clear();Focus();Workspace?.Message("Click vertices; Enter or click first vertex to close; Esc cancels");InvalidateVisual();}
+    public void AddVertex(NPoint point)
+    {if(Mode!="polygon"||!double.IsFinite(point.X)||!double.IsFinite(point.Y)||point.X<0||point.X>1||point.Y<0||point.Y>1)throw new InvalidOperationException("Invalid polygon drawing vertex");drawing.Add(point);InvalidateVisual();}
     public void CancelDrawing(){drawing.Clear();preview=null;vertex=-1;boxStart=null;boxEnd=null;Mode="select";InvalidateVisual();}
     public void ClosePolygon()
     {
         if(Workspace?.Session==null)return;
         if(!Polygon.Valid(drawing)){Workspace.Message("Cannot close: polygon requires 3 distinct points and no self-intersection");return;}
-        var points=drawing.ToList();Workspace.Edit(r=>r.Instances.Add(new(){ClassId=Workspace.ActiveClass,PolygonPoints=points,ReviewStatus="pending_review"}));
-        Workspace.SelectedIndex=Workspace.Session.Current.Instances.Count-1;CancelDrawing();
+        var points=drawing.ToList();var current=Workspace.Session.Current;
+        int target=Workspace.SelectedIndex;
+        if(target<0&&current.Instances.Count==1&&current.Instances[0].PolygonPoints.Count==0)target=0;
+        if(target>=0&&target<current.Instances.Count&&current.Instances[target].PolygonPoints.Count==0)
+        {Workspace.Edit(r=>{r.Instances[target].PolygonPoints=points;r.Instances[target].ReviewStatus="pending_review";});Workspace.SelectedIndex=target;}
+        else {Workspace.Edit(r=>r.Instances.Add(new(){ClassId=Workspace.ActiveClass,PolygonPoints=points,ReviewStatus="pending_review"}));Workspace.SelectedIndex=Workspace.Session.Current.Instances.Count-1;}
+        CancelDrawing();
     }
     NPoint Normal(Point p)
     {
@@ -76,6 +90,20 @@ public sealed class AnnotationEditor : Control
         {
             context.DrawImage(CurrentImage,new Rect(0,0,w,h));
             var instances=Workspace?.Session?.Current.Instances;
+            var selectedInstance=instances!=null&&Workspace!.SelectedIndex>=0&&Workspace.SelectedIndex<instances.Count?instances[Workspace.SelectedIndex]:instances?.FirstOrDefault(i=>i.AdditionalMetadata?.ContainsKey("raw_overlay")==true);
+            var overlayPath=selectedInstance?.AdditionalMetadata?.TryGetValue("raw_overlay",out var overlayValue)==true?overlayValue.GetString()??"":"";
+            if(overlayPath!=rawOverlayPath)
+            {
+                rawOverlay?.Dispose();rawOverlay=null;rawOverlayPath=overlayPath;
+                if(overlayPath!="")try
+                {
+                    using var stream=File.OpenRead(Workspace!.Paths.Read(overlayPath));
+                    var bitmap=WriteableBitmap.Decode(stream);
+                    if(bitmap.PixelSize==CurrentImage.PixelSize)rawOverlay=bitmap;else bitmap.Dispose();
+                }
+                catch(IOException){ /* Invalid/missing paths never bypass PathPolicy. */ }
+            }
+            if(ShowRawMask&&rawOverlay!=null)context.DrawImage(rawOverlay,new Rect(0,0,w,h));
             if(instances!=null)
             {
                 for(int i=0;i<instances.Count;i++)
@@ -84,6 +112,8 @@ public sealed class AnnotationEditor : Control
                     var points=selected&&preview!=null?preview:obj.PolygonPoints;
                     var color=Color.Parse("#77AAA5");
                     var stroke=new Pen(new SolidColorBrush(selected?Colors.White:color),(selected?2.5:1.5)/View.Zoom);
+                    if(ShowBoxes&&obj.BoxPrompt.Length==4)
+                    {var b=obj.BoxPrompt;context.DrawRectangle(null,new Pen(Brushes.Gold,1.5/View.Zoom),new Rect(b[0],b[1],b[2]-b[0],b[3]-b[1]));}
                     if(points.Count>=3)
                     {
                         var geometry=new StreamGeometry();using(var g=geometry.Open())
@@ -111,8 +141,8 @@ public sealed class AnnotationEditor : Control
         if(!props.IsLeftButtonPressed||!Inside(screen))return;
         var p=Normal(screen);
         if(Mode=="polygon")
-        {if(drawing.Count>=3&&HitVertex([drawing[0]],screen)==0)ClosePolygon();else drawing.Add(p);InvalidateVisual();e.Handled=true;return;}
-        if(Mode=="sam-box"){boxStart=p;boxEnd=p;e.Pointer.Capture(this);e.Handled=true;return;}
+        {if(drawing.Count>=3&&HitVertex([drawing[0]],screen)==0)ClosePolygon();else AddVertex(p);InvalidateVisual();e.Handled=true;return;}
+        if(Mode=="sam-box"){boxStart=p;boxEnd=p;e.Pointer.Capture(this);StateChanged?.Invoke();e.Handled=true;return;}
         var list=Workspace.Session.Current.Instances;
         int selected=Workspace.SelectedIndex;
         if(selected>=0&&selected<list.Count&&list[selected].PolygonPoints.Count>=3)
@@ -122,7 +152,7 @@ public sealed class AnnotationEditor : Control
             {
                 if(e.KeyModifiers.HasFlag(KeyModifiers.Alt))
                 {if(points.Count<=3){Workspace.Message("A polygon must retain at least 3 vertices");return;}var updated=points.ToList();updated.RemoveAt(hit);if(Polygon.Valid(updated))Workspace.Edit(r=>r.Instances[selected].PolygonPoints=updated);InvalidateVisual();return;}
-                vertex=hit;preview=points.ToList();e.Pointer.Capture(this);e.Handled=true;return;
+                vertex=hit;preview=points.ToList();e.Pointer.Capture(this);StateChanged?.Invoke();e.Handled=true;return;
             }
             if(e.KeyModifiers.HasFlag(KeyModifiers.Shift))
             {
@@ -157,14 +187,14 @@ public sealed class AnnotationEditor : Control
         if(vertex>=0&&preview!=null&&Workspace?.Session!=null)
         {var points=preview.ToList();int selected=Workspace.SelectedIndex;if(Polygon.Valid(points))Workspace.Edit(r=>r.Instances[selected].PolygonPoints=points);else Workspace.Message("Invalid vertex move rejected; previous geometry retained");}
         vertex=-1;preview=null;
-        var start=boxStart;var end=boxEnd;boxStart=null;boxEnd=null;e.Pointer.Capture(null);InvalidateVisual();
+        var start=boxStart;var end=boxEnd;boxStart=null;boxEnd=null;e.Pointer.Capture(null);StateChanged?.Invoke();InvalidateVisual();
         if(start!=null&&end!=null&&CurrentImage!=null)
         {double w=CurrentImage.PixelSize.Width,h=CurrentImage.PixelSize.Height;var b=new[]{Math.Min(start.X,end.X)*w,Math.Min(start.Y,end.Y)*h,Math.Max(start.X,end.X)*w,Math.Max(start.Y,end.Y)*h};if(b[2]-b[0]>=2&&b[3]-b[1]>=2){Mode="select";BoxRequested?.Invoke(b);}}
     }
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
     {base.OnPointerWheelChanged(e);if(CurrentImage==null)return;var p=e.GetPosition(this);View.Wheel(p.X,p.Y,e.Delta.Y);InvalidateVisual();e.Handled=true;}
     protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
-    {base.OnPointerCaptureLost(e);vertex=-1;preview=null;panning=false;boxStart=null;boxEnd=null;InvalidateVisual();}
+    {base.OnPointerCaptureLost(e);vertex=-1;preview=null;panning=false;boxStart=null;boxEnd=null;StateChanged?.Invoke();InvalidateVisual();}
     protected override void OnKeyDown(KeyEventArgs e)
     {base.OnKeyDown(e);if(e.Key==Key.Enter){ClosePolygon();e.Handled=true;}if(e.Key==Key.Escape){CancelDrawing();e.Handled=true;}}
 }

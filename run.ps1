@@ -1,5 +1,5 @@
 ﻿param([switch]$Restore,[switch]$BuildOnly,[switch]$Tests,[switch]$UiTests,[switch]$SamBridgeTest,
-      [switch]$Integration,[switch]$Demo,[string]$MainRoot='',
+      [switch]$Integration,[switch]$Demo,[switch]$V12Tests,[switch]$SamPilotTests,[string]$MainRoot='',
       [string]$Manifest='datasets/staging/annotator-m21b-20261017/desktop-manifest-final.json')
 $ErrorActionPreference='Stop'
 $codeRoot=$PSScriptRoot
@@ -37,6 +37,8 @@ if($Tests){if(!$Integration){$executionRoot=$codeRoot}else{$runArgs+='--require-
 elseif(!$SamBridgeTest){
  $runArgs+=@('--workspace',$workspace,'--manifest',$Manifest)
  if($UiTests){if($Integration){$runArgs+='--v11-ui-tests'}else{$runArgs+='--synthetic-ui-tests';$executionRoot=$codeRoot;$runArgs=@((Join-Path $output 'Annotator.dll'),'--workspace',$codeRoot,'--synthetic-ui-tests')}}
+ elseif($V12Tests){if($Integration){$runArgs+='--v12-ui-tests'}else{$executionRoot=$codeRoot;$runArgs=@((Join-Path $output 'Annotator.dll'),'--workspace',$codeRoot,'--synthetic-v12-ui-tests')}}
+ elseif($SamPilotTests){$runArgs+='--sam-v2-ui-tests'}
  elseif($Demo){$runArgs+='--demo'}
 }
 Push-Location -LiteralPath $executionRoot

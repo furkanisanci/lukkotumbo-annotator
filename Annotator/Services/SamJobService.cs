@@ -24,7 +24,9 @@ public sealed class SamJobService(PathPolicy paths)
         var data=doc.RootElement;
         if(data.GetProperty("job_id").GetString()!=id||data.GetProperty("image").GetString()!=record.Image||data.GetProperty("class_id").GetInt32()!=classId||data.GetProperty("review_status").GetString()!="pending_review")throw new IOException("SAM response identity/status mismatch");
         var points=JsonSerializer.Deserialize<List<NPoint>>(data.GetProperty("polygon_points").GetRawText(),JsonData.Options)!;
-        if(!Polygon.Valid(points))throw new FormatException("Invalid SAM polygon proposal");
-        return new(){InstanceId="sam-"+id,ClassId=classId,BoxPrompt=box,PolygonPoints=points,IsProposal=true,ReviewStatus="pending_review",RequiresCorrection=data.GetProperty("requires_correction").GetBoolean()};
+        bool correction=data.GetProperty("requires_correction").GetBoolean();
+        if(!Polygon.Valid(points)&&!(points.Count==0&&correction))throw new FormatException("Invalid SAM polygon proposal");
+        return new(){InstanceId="sam-"+id,ClassId=classId,BoxPrompt=box,PolygonPoints=points,IsProposal=true,ReviewStatus="pending_review",RequiresCorrection=correction,
+            AdditionalMetadata=new(){["raw_mask"]=data.GetProperty("raw_mask").Clone(),["raw_overlay"]=data.GetProperty("raw_overlay").Clone(),["geometry_metrics"]=data.GetProperty("geometry_metrics").Clone()}};
     }
 }

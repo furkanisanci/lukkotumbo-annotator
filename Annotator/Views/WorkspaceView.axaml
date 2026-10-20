@@ -12,9 +12,14 @@
    <Button Grid.Column="3" Name="ManifestMenu" Content="Open manifest"><Button.Flyout><Flyout><StackPanel Width="420" Spacing="8"><TextBlock Text="Project-relative manifest path"/><TextBox Name="ManifestPath"/><Button Name="OpenManifest" Content="Open"/></StackPanel></Flyout></Button.Flyout></Button>
    <TextBlock Grid.Column="4" Name="SaveStatus" Margin="12,0,0,0" VerticalAlignment="Center" Foreground="#77AAA5"/>
   </Grid></Border>
-  <TextBlock Grid.Row="1" Name="Status" Margin="12,6" TextWrapping="Wrap" FontSize="12"/>
+  <StackPanel Grid.Row="1" Margin="12,4" Spacing="3">
+   <TextBlock Name="Status" TextWrapping="Wrap" FontSize="12"/>
+   <WrapPanel><Button Name="ResumeSession" Content="Resume Last Session"/><Button Name="StartBeginning" Content="Start from Beginning"/><Button Name="NextPending" Content="Next Pending"/><Button Name="NextSamFailed" Content="Next SAM Failed"/><Button Name="NextCorrection" Content="Next Needs Correction"/></WrapPanel>
+   <TextBlock Name="SessionInfo" TextWrapping="Wrap" FontSize="11" Foreground="#77AAA5"/>
+   <TextBlock Name="ProgressInfo" TextWrapping="Wrap" FontSize="11"/>
+  </StackPanel>
   <Grid Grid.Row="2" ColumnDefinitions="220,*,260">
-   <Grid RowDefinitions="Auto,Auto,*" Background="#17212D" Margin="0,0,6,0"><TextBox Name="Search" PlaceholderText="Search image ID" Margin="8"/><ComboBox Grid.Row="1" Name="ReviewFilter" HorizontalAlignment="Stretch" Margin="8,0,8,8"/><ListBox Grid.Row="2" Name="ImageList" FontSize="12" Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Disabled"><ListBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Title}" ToolTip.Tip="{Binding Details}" TextTrimming="CharacterEllipsis"/></DataTemplate></ListBox.ItemTemplate></ListBox></Grid>
+   <Grid RowDefinitions="Auto,Auto,Auto,*" Background="#17212D" Margin="0,0,6,0"><TextBox Name="Search" PlaceholderText="Search image ID" Margin="8"/><ComboBox Grid.Row="1" Name="ReviewFilter" HorizontalAlignment="Stretch" Margin="8,0,8,8"/><ComboBox Grid.Row="2" Name="ImageSort" HorizontalAlignment="Stretch" Margin="8,0,8,8"/><ListBox Grid.Row="3" Name="ImageList" FontSize="12" Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Disabled"><ListBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Title}" ToolTip.Tip="{Binding Details}" TextTrimming="CharacterEllipsis"/></DataTemplate></ListBox.ItemTemplate></ListBox></Grid>
    <Grid Grid.Column="1" RowDefinitions="Auto,*"><WrapPanel Margin="4">
     <TextBlock Text="Select" VerticalAlignment="Center" Margin="4"/><Button Name="SelectMode" Content="Edit"/>
     <TextBlock Text="Polygon" VerticalAlignment="Center" Margin="8,0,4,0"/><Button Name="NewPolygon" Content="New · N"/>
@@ -25,8 +30,8 @@
    <Border Grid.Column="2" Background="#17212D" Padding="12" Margin="6,0,0,0"><ScrollViewer HorizontalScrollBarVisibility="Disabled"><StackPanel Spacing="10">
     <TextBlock Text="INSPECTOR" FontSize="11" Foreground="#77AAA5"/><TextBlock Name="InstanceInfo" TextWrapping="Wrap"/>
     <ComboBox Name="ClassSelector" HorizontalAlignment="Stretch"/><Button Name="SetClass" Content="Apply class to instance"/>
-    <TextBlock Name="RecordInfo" TextWrapping="Wrap" FontSize="12"/><TextBox Name="Reviewer" PlaceholderText="Reviewer · approval required"/>
-    <Button Name="Draft" Content="Save Draft · Ctrl+S" HorizontalAlignment="Stretch" Background="#345955"/><Button Name="Corrected" Content="Mark corrected" HorizontalAlignment="Stretch"/><Button Name="Reject" Content="Reject / hold" HorizontalAlignment="Stretch"/><Button Name="Approve" Content="Approve for training" HorizontalAlignment="Stretch"/>
+    <TextBlock Name="RecordInfo" TextWrapping="Wrap" FontSize="12"/><Button Name="RawMask" Content="Toggle raw SAM mask (magenta)"/><TextBlock Name="SamQuality" TextWrapping="Wrap" FontSize="11"/><TextBox Name="Reviewer" PlaceholderText="Reviewer · approval required"/>
+    <Button Name="Draft" Content="Save Draft · Ctrl+S" HorizontalAlignment="Stretch" Background="#345955"/><Button Name="HumanReviewed" Content="Mark human reviewed" HorizontalAlignment="Stretch"/><Button Name="Corrected" Content="Mark corrected" HorizontalAlignment="Stretch"/><Button Name="Reject" Content="Reject / hold" HorizontalAlignment="Stretch"/><Button Name="Approve" Content="Approve for training" HorizontalAlignment="Stretch"/>
     <TextBlock Name="ApprovalReason" TextWrapping="Wrap" FontSize="11"/><TextBlock Text="Local revisions only. Draft does not approve or publish data." TextWrapping="Wrap" FontSize="11"/><TextBlock Name="RevisionInfo" TextWrapping="Wrap" FontSize="11"/>
    </StackPanel></ScrollViewer></Border>
   </Grid>

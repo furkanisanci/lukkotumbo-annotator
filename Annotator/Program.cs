@@ -15,10 +15,11 @@ sealed class Program
         Arguments=args;
         int workspace=Array.IndexOf(args,"--workspace");
         if(workspace>=0&&workspace+1<args.Length)Environment.CurrentDirectory=Path.GetFullPath(args[workspace+1]);
-        if(args.Contains("--synthetic-ui-tests")||args.Contains("--demo"))
+        if(args.Contains("--synthetic-ui-tests")||args.Contains("--synthetic-v12-ui-tests")||args.Contains("--demo"))
         {
             Environment.CurrentDirectory=Services.SyntheticWorkspace.Create(Environment.CurrentDirectory);
             if(args.Contains("--synthetic-ui-tests"))Arguments=[..args,"--v11-ui-tests"];
+            if(args.Contains("--synthetic-v12-ui-tests"))Arguments=[..args,"--v12-ui-tests"];
         }
         BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }
@@ -31,7 +32,7 @@ public partial class App : Application
     {
         if(ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            desktop.MainWindow=new Window {Title="LukkoTumbo Annotator V1.1 — Offline",Width=1450,Height=950,MinWidth=1050,MinHeight=720,WindowState=WindowState.Maximized,Content=new WorkspaceView(Program.Arguments)};
+            desktop.MainWindow=new Window {Title="LukkoTumbo Annotator V1.2 — Offline",Width=1450,Height=950,MinWidth=1050,MinHeight=720,WindowState=WindowState.Maximized,Content=new WorkspaceView(Program.Arguments)};
         }
         base.OnFrameworkInitializationCompleted();
     }
