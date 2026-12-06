@@ -5,36 +5,32 @@
   <Style Selector="ListBoxItem:selected /template/ ContentPresenter"><Setter Property="Background" Value="#345955"/></Style>
  </UserControl.Styles>
  <Grid RowDefinitions="Auto,Auto,*,Auto" Background="#111822">
-  <Border Background="#1A2532" Padding="12,8"><Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto">
-   <TextBlock Text="LukkoTumbo" FontWeight="SemiBold" FontSize="16" VerticalAlignment="Center"/>
-   <TextBlock Grid.Column="1" Text="OFFLINE" Foreground="#77AAA5" Margin="12,0" VerticalAlignment="Center" FontSize="11"/>
-   <TextBlock Grid.Column="2" Name="ManifestName" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-   <Button Grid.Column="3" Name="ManifestMenu" Content="Open manifest"><Button.Flyout><Flyout><StackPanel Width="420" Spacing="8"><TextBlock Text="Project-relative manifest path"/><TextBox Name="ManifestPath"/><Button Name="OpenManifest" Content="Open"/></StackPanel></Flyout></Button.Flyout></Button>
-   <TextBlock Grid.Column="4" Name="SaveStatus" Margin="12,0,0,0" VerticalAlignment="Center" Foreground="#77AAA5"/>
+  <Border Padding="10,6" Background="#1A2532"><Grid ColumnDefinitions="Auto,*,Auto">
+   <StackPanel Orientation="Horizontal" Spacing="8"><TextBlock Text="LukkoTumbo 1.5.1" FontWeight="SemiBold" VerticalAlignment="Center"/><Button Name="ImportFolder" Content="Import Dataset"/><Button Content="Dataset"><Button.Flyout><Flyout><StackPanel Spacing="7" Width="390">
+    <Button Name="ImportFile" Content="Open ZIP / Manifest"/><ComboBox Name="RegisteredDatasets" PlaceholderText="Registered datasets"/><Button Name="OpenRegistered" Content="Reopen selected dataset"/><Button Name="StartBeginning" Content="Start from Beginning"/><Button Name="OpenLabeled" Content="Open Labeled Output Folder"/>
+    <Button Name="ResumeSession" Content="Resume Dataset"/><Button Name="ExportWorking" Content="Export working"/><Button Name="WorkspaceSettings" Content="Workspace / MobileSAM setup"/>
+    <Button Name="ManifestMenu" Content="Advanced: manifest path"><Button.Flyout><Flyout><StackPanel Width="360" Spacing="8"><TextBlock Text="Project-relative manifest"/><TextBox Name="ManifestPath"/><Button Name="OpenManifest" Content="Open manifest"/></StackPanel></Flyout></Button.Flyout></Button>
+   </StackPanel></Flyout></Button.Flyout></Button><Button Name="CloseDataset" Content="Close Dataset"/><Button Name="CancelImport" Content="Cancel import" IsVisible="False"/></StackPanel>
+   <TextBlock Grid.Column="1" Name="ManifestName" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="8,0"/>
+   <StackPanel Grid.Column="2" Orientation="Horizontal"><TextBlock Name="SaveStatus" TextTrimming="CharacterEllipsis" MaxWidth="160" VerticalAlignment="Center" Foreground="#77AAA5"/><Button Name="RetrySave" Content="Retry Save" IsVisible="False"/><Button Name="Draft" Content="Save Draft · Ctrl+S" Background="#345955"/></StackPanel>
   </Grid></Border>
-  <StackPanel Grid.Row="1" Margin="12,4" Spacing="3">
-   <TextBlock Name="Status" TextWrapping="Wrap" FontSize="12"/>
-   <WrapPanel><Button Name="ResumeSession" Content="Resume Last Session"/><Button Name="StartBeginning" Content="Start from Beginning"/><Button Name="NextPending" Content="Next Pending"/><Button Name="NextSamFailed" Content="Next SAM Failed"/><Button Name="NextCorrection" Content="Next Needs Correction"/></WrapPanel>
-   <TextBlock Name="SessionInfo" TextWrapping="Wrap" FontSize="11" Foreground="#77AAA5"/>
-   <TextBlock Name="ProgressInfo" TextWrapping="Wrap" FontSize="11"/>
-  </StackPanel>
-  <Grid Grid.Row="2" ColumnDefinitions="220,*,260">
-   <Grid RowDefinitions="Auto,Auto,Auto,*" Background="#17212D" Margin="0,0,6,0"><TextBox Name="Search" PlaceholderText="Search image ID" Margin="8"/><ComboBox Grid.Row="1" Name="ReviewFilter" HorizontalAlignment="Stretch" Margin="8,0,8,8"/><ComboBox Grid.Row="2" Name="ImageSort" HorizontalAlignment="Stretch" Margin="8,0,8,8"/><ListBox Grid.Row="3" Name="ImageList" FontSize="12" Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Disabled"><ListBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Title}" ToolTip.Tip="{Binding Details}" TextTrimming="CharacterEllipsis"/></DataTemplate></ListBox.ItemTemplate></ListBox></Grid>
-   <Grid Grid.Column="1" RowDefinitions="Auto,*"><WrapPanel Margin="4">
-    <TextBlock Text="Select" VerticalAlignment="Center" Margin="4"/><Button Name="SelectMode" Content="Edit"/>
-    <TextBlock Text="Polygon" VerticalAlignment="Center" Margin="8,0,4,0"/><Button Name="NewPolygon" Content="New · N"/>
-    <TextBlock Text="SAM" VerticalAlignment="Center" Margin="8,0,4,0"/><Button Name="SamBox" Content="Box"/><Button Name="SamSelected" Content="Selected"/>
-    <TextBlock Text="History" VerticalAlignment="Center" Margin="8,0,4,0"/><Button Name="Undo" Content="↶" ToolTip.Tip="Undo · Ctrl+Z"/><Button Name="Redo" Content="↷" ToolTip.Tip="Redo · Ctrl+Y"/><Button Name="Fit" Content="Fit · F"/>
-    <Button Content="View / more"><Button.Flyout><Flyout><StackPanel Spacing="8" Width="200"><Button Name="Masks" Content="Toggle overlay · O"/><Button Name="Boxes" Content="Toggle boxes"/><TextBlock Text="Mask opacity"/><Slider Name="MaskOpacitySlider" Minimum="0" Maximum="1" Value="0.30"/><Button Name="DeletePolygon" Content="Delete instance"/></StackPanel></Flyout></Button.Flyout></Button>
-   </WrapPanel><views:AnnotationEditor Grid.Row="1" Name="Editor"/></Grid>
-   <Border Grid.Column="2" Background="#17212D" Padding="12" Margin="6,0,0,0"><ScrollViewer HorizontalScrollBarVisibility="Disabled"><StackPanel Spacing="10">
-    <TextBlock Text="INSPECTOR" FontSize="11" Foreground="#77AAA5"/><TextBlock Name="InstanceInfo" TextWrapping="Wrap"/>
-    <ComboBox Name="ClassSelector" HorizontalAlignment="Stretch"/><Button Name="SetClass" Content="Apply class to instance"/>
-    <TextBlock Name="RecordInfo" TextWrapping="Wrap" FontSize="12"/><Button Name="RawMask" Content="Toggle raw SAM mask (magenta)"/><TextBlock Name="SamQuality" TextWrapping="Wrap" FontSize="11"/><TextBox Name="Reviewer" PlaceholderText="Reviewer · approval required"/>
-    <Button Name="Draft" Content="Save Draft · Ctrl+S" HorizontalAlignment="Stretch" Background="#345955"/><Button Name="HumanReviewed" Content="Mark human reviewed" HorizontalAlignment="Stretch"/><Button Name="Corrected" Content="Mark corrected" HorizontalAlignment="Stretch"/><Button Name="Reject" Content="Reject / hold" HorizontalAlignment="Stretch"/><Button Name="Approve" Content="Approve for training" HorizontalAlignment="Stretch"/>
-    <TextBlock Name="ApprovalReason" TextWrapping="Wrap" FontSize="11"/><TextBlock Text="Local revisions only. Draft does not approve or publish data." TextWrapping="Wrap" FontSize="11"/><TextBlock Name="RevisionInfo" TextWrapping="Wrap" FontSize="11"/>
+  <Grid Grid.Row="1" ColumnDefinitions="*,Auto" Margin="10,4"><TextBlock Name="Status" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/><Expander Grid.Column="1" Header="Progress / session"><StackPanel MaxWidth="500"><TextBlock Name="ProgressInfo" TextWrapping="Wrap" FontSize="11"/><TextBlock Name="SessionInfo" TextWrapping="Wrap" FontSize="11"/></StackPanel></Expander></Grid>
+  <Grid Grid.Row="2" ColumnDefinitions="210,*,245">
+   <Grid RowDefinitions="Auto,Auto,Auto,*" Background="#17212D" Margin="0,0,5,0">
+    <TextBox Name="Search" PlaceholderText="Search image" Margin="6"/>
+    <ComboBox Grid.Row="1" Name="ReviewFilter" HorizontalAlignment="Stretch" Margin="6,0,6,6"/>
+    <Expander Grid.Row="2" Header="Filters / queues" Margin="6,0"><StackPanel Spacing="5"><ComboBox Name="ImageSort" HorizontalAlignment="Stretch"/><ComboBox Name="SourceClassFilter" HorizontalAlignment="Stretch"/><Button Name="NextPending" Content="Next Pending"/><Button Name="NextSamFailed" Content="Next SAM Failed"/><Button Name="NextCorrection" Content="Next Needs Correction"/></StackPanel></Expander>
+    <ListBox Grid.Row="3" Name="ImageList" FontSize="12" Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Disabled"><ListBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel/></ItemsPanelTemplate></ListBox.ItemsPanel><ListBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Title}" ToolTip.Tip="{Binding Details}" TextTrimming="CharacterEllipsis"/></DataTemplate></ListBox.ItemTemplate></ListBox>
+   </Grid>
+   <Grid Grid.Column="1" RowDefinitions="Auto,*"><WrapPanel Margin="4"><Button Name="SelectMode" Content="Select"/><Button Name="NewPolygon" Content="Draw · N"/><Button Name="Undo" Content="Undo" ToolTip.Tip="Ctrl+Z"/><Button Name="Redo" Content="Redo" ToolTip.Tip="Ctrl+Y"/><Button Name="DeletePolygon" Content="Delete selected"/><Button Name="Fit" Content="Fit · F"/></WrapPanel><views:AnnotationEditor Grid.Row="1" Name="Editor"/></Grid>
+   <Border Grid.Column="2" Background="#17212D" Padding="10" Margin="5,0,0,0"><ScrollViewer HorizontalScrollBarVisibility="Disabled"><StackPanel Spacing="8">
+    <TextBlock Name="InstanceInfo" TextWrapping="Wrap"/><TextBlock Text="Ctrl+click cycles overlaps" FontSize="11"/>
+    <ComboBox Name="ClassSelector" HorizontalAlignment="Stretch"/><Button Name="SetClass" Content="Apply class"/>
+    <Expander Header="Review / approval" IsExpanded="True"><StackPanel Spacing="6"><Button Name="HumanReviewed" Content="Mark human reviewed"/><Button Name="Corrected" Content="Mark corrected"/><TextBox Name="Reviewer" PlaceholderText="Reviewer (approval only)"/><Button Name="Approve" Content="Approve for training"/><TextBlock Name="ApprovalReason" TextWrapping="Wrap" FontSize="11"/></StackPanel></Expander>
+    <Expander Header="MobileSAM / display"><StackPanel Spacing="5"><TextBlock Name="BridgeStatus" TextWrapping="Wrap" FontSize="11"/><Button Name="SamBox" Content="SAM: draw box"/><Button Name="SamSelected" Content="SAM: selected object"/><Button Name="RawMask" Content="Toggle raw SAM mask"/><Button Name="Masks" Content="Toggle polygon fill · O"/><Button Name="Boxes" Content="Toggle boxes"/><TextBlock Text="Mask opacity"/><Slider Name="MaskOpacitySlider" Minimum="0" Maximum="1" Value="0.30"/></StackPanel></Expander>
+    <Expander Header="Advanced / diagnostics"><StackPanel Spacing="8"><TextBlock Name="RecordInfo" TextWrapping="Wrap" FontSize="11"/><TextBlock Name="SamQuality" TextWrapping="Wrap" FontSize="11"/><TextBlock Name="RevisionInfo" TextWrapping="Wrap" FontSize="11"/><Button Name="ResolveDeleted" Content="Resolve removed extra polygons..."/><Button Name="Reject" Content="Reject / quarantine..."/><TextBlock Text="Drafts do not approve or publish data." TextWrapping="Wrap" FontSize="11"/></StackPanel></Expander>
    </StackPanel></ScrollViewer></Border>
   </Grid>
-  <Border Grid.Row="3" Background="#1A2532" Padding="8,5"><Grid ColumnDefinitions="Auto,*,Auto"><StackPanel Orientation="Horizontal"><Button Name="Previous" Content="←"/><Button Name="Next" Content="→"/><TextBlock Name="Position" VerticalAlignment="Center" Margin="8,0"/></StackPanel><TextBlock Grid.Column="1" Name="ToolState" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/><TextBlock Grid.Column="2" Text="← → browse · F fit · N polygon · Esc cancel · Ctrl+S save" FontSize="11" VerticalAlignment="Center"/></Grid></Border>
+  <Border Grid.Row="3" Padding="7,4" Background="#1A2532"><Grid ColumnDefinitions="Auto,*,Auto"><StackPanel Orientation="Horizontal"><Button Name="Previous" Content="Previous"/><Button Name="Next" Content="Next"/><TextBlock Name="Position" VerticalAlignment="Center" Margin="6,0"/></StackPanel><TextBlock Grid.Column="1" Name="ToolState" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/><TextBlock Grid.Column="2" Text="N draw · Enter finish · Ctrl+Z/Y history" FontSize="11" VerticalAlignment="Center"/></Grid></Border>
  </Grid>
 </UserControl>

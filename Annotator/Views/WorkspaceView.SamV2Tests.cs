@@ -21,7 +21,10 @@ public partial class WorkspaceView
             Check(Model.Records.Count(r=>r.AdditionalMetadata!["sam_pilot"].GetProperty("subtype").GetString()=="marked")==5,"5 marked and 5 unmarked");
             foreach(var record in Model.Records)
             {
-                Model.Open(record);editor.OpenImage(Model.Paths.Read(record.Image));
+                // Frozen source evidence must not be indexed against a user's
+                // newer mutable revision (which may remove/reorder instances).
+                var frozen=JsonData.Copy(record);frozen.DatasetSource="automated-frozen-pilot:"+record.DatasetSource;
+                Model.Open(frozen);editor.OpenImage(Model.Paths.Read(record.Image));
                 Model.SelectedIndex=record.Instances.FindIndex(i=>i.AdditionalMetadata?.ContainsKey("raw_overlay")==true);
                 var instance=Model.Session!.Current.Instances[Model.SelectedIndex];
                 using var mask=new Bitmap(Model.Paths.Read(instance.AdditionalMetadata!["raw_mask"].GetString()!));
@@ -32,7 +35,7 @@ public partial class WorkspaceView
                 Check(copy.Instances[Model.SelectedIndex].AdditionalMetadata!["geometry_metrics"].GetRawText()==instance.AdditionalMetadata["geometry_metrics"].GetRawText(),"metrics round trip "+record.SourceImageId);
                 var fixtureRoot=Model.Paths.Write(folder+"/isolated-revisions");Directory.CreateDirectory(fixtureRoot);
                 var store=new RevisionStore(new PathPolicy(fixtureRoot),new HashSet<int>{0,1});
-                store.Save(copy,"synthetic-test",false);var loaded=store.LoadLatest(record);
+                store.Save(copy,"synthetic-test",false);var loaded=store.LoadLatest(frozen);
                 Check(loaded.AnnotationVersion==1&&loaded.Instances[Model.SelectedIndex].AdditionalMetadata!["raw_mask"].GetString()==instance.AdditionalMetadata["raw_mask"].GetString()&&loaded.ReviewStatus!="approved_for_training","atomic draft/reload raw reference "+record.SourceImageId);
                 bool blocked=false;try{store.Save(copy,"synthetic-test",true);}catch(InvalidOperationException){blocked=true;}catch(FormatException){blocked=true;}
                 Check(blocked,"pilot hold blocks training approval "+record.SourceImageId);

@@ -80,4 +80,7 @@ Test("invalid geometry latest revision falls back",()=>{
  Assert(store.LoadLatest(source).AnnotationVersion==1);
 });
 passed+=V12CoreChecks.Run();
+passed+=V13CoreChecks.Run();
+passed+=V14CoreChecks.Run();
+passed+=V15CoreChecks.Run();
 Console.WriteLine($"CORE TESTS: {passed} passed. Dataset integration checks run only when supplied; persistence used isolated fixtures; no real annotation approved.");

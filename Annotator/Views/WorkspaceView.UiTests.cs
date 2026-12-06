@@ -73,19 +73,14 @@ public partial class WorkspaceView
             testWindow.Width=1050;testWindow.Height=720;await Task.Delay(150);e.FitImage();
             using(var bitmap=new Avalonia.Media.Imaging.RenderTargetBitmap(new PixelSize(1050,720))){bitmap.Render(w);using var f=new FileStream(Path.Combine(root,"ui-minimum.png"),FileMode.CreateNew);bitmap.Save(f);}
             Assert(e.Bounds.Width>200&&e.Bounds.Height>200,"minimum window retains usable canvas");
-            // Dirty navigation must show a modal Save Draft/Cancel; automatically
-            // choose Cancel through its button event, never lose the edit.
-            m.Edit(r=>r.Instances[0].PolygonPoints=points.ToList());Press(e,Key.Right);await Task.Delay(100);
+            // V1.5.1 replaces the successful-navigation confirmation with autosave.
+            m.Edit(r=>r.Instances[0].PolygonPoints=points.ToList());Press(e,Key.Right);while(w.busy)await Task.Delay(20);
             var lifetime=(IClassicDesktopStyleApplicationLifetime)Application.Current!.ApplicationLifetime!;
-            var dialog=lifetime.Windows.Single(x=>x.Title=="Unsaved changes");
-            Assert(m.Source==source&&m.Session!.Dirty,"dirty navigation blocked by dialog");
-            var cancel=((StackPanel)((StackPanel)dialog.Content!).Children[1]).Children.OfType<Button>().Single(b=>(string)b.Content! == "Cancel");
-            cancel.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));await Task.Delay(100);
-            Assert(m.Source==source&&m.Session.Dirty,"Cancel preserves edit and selection");
-            Press(e,Key.Right);await Task.Delay(100);dialog=lifetime.Windows.Single(x=>x.Title=="Unsaved changes");
-            var save=((StackPanel)((StackPanel)dialog.Content!).Children[1]).Children.OfType<Button>().Single(b=>(string)b.Content! == "Save Draft");
-            save.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));await Task.Delay(100);
-            Assert(m.Source==m.Records[1]&&!m.Session!.Dirty,"Save Draft dialog saves before navigation");
+            Assert(!lifetime.Windows.Any(x=>x.Title=="Unsaved changes"),"successful autosave shows no confirmation dialog");
+            Assert(m.Source==m.Records[1]&&!m.Session!.Dirty,"dirty navigation saves before changing image");
+            Press(e,Key.Left);while(w.busy)await Task.Delay(20);
+            Assert(m.Session!.Current.Instances[0].PolygonPoints.SequenceEqual(points),"return reloads automatically saved geometry");
+            Press(e,Key.Right);while(w.busy)await Task.Delay(20);
             m.Edit(r=>r.Instances[0].ClassId=1);
             var blocked=JsonData.Copy(m.Session!.Current);blocked.AnnotationVersion=1;
             Directory.CreateDirectory(m.Paths.Write(RevisionStore.RelativePath(blocked)));

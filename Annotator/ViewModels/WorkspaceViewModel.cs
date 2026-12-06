@@ -19,6 +19,15 @@ public sealed class WorkspaceViewModel : ObservableObject
     public string SessionNotice { get; private set; }="";
     public string ProgressText { get; private set; }="";
     public string ManifestPath { get; private set; }="";
+    public bool HasActiveDataset=>ManifestPath!="";
+    public void Unload(bool discardUnsaved=false)
+    {
+        RequireIdle();if(Session?.Dirty==true&&!discardUnsaved)throw new InvalidOperationException("Save Draft, cancel, or explicitly discard unsaved changes before closing");
+        PendingToolInteraction=false;
+        if(TrackSessions&&ManifestPath!=""){LocalSession.HadUnsavedChanges=false;Sessions.Save(LocalSession);}
+        Session=null;Source=null;Records=[];ByIdentity=[];Summaries.Clear();ManifestPath="";SaveError="";LocalSession=new();SessionNotice="";ProgressText="";RevisionPath="";SaveFeedback="No changes to save";SelectedIndex=-1;persistedSession="";
+        Message("No Dataset Open — Import Dataset to begin");
+    }
     public bool TrackSessions { get; }
     public bool PendingToolInteraction { get; set; }
     string persistedSession="";
@@ -29,7 +38,10 @@ public sealed class WorkspaceViewModel : ObservableObject
     public int SelectedIndex { get; set; }=-1;
     public string SaveFeedback { get; private set; }="No changes to save";
     public string RevisionPath { get; private set; }="";
-    public string SaveState => Session?.Dirty==true ? "Unsaved changes" : SaveFeedback;
+    public bool IsSaving {get;private set;}
+    public string SaveError {get;private set;}="";
+    public string SaveState => IsSaving?"Saving...":SaveFeedback=="Save failed"?"Save failed":Session?.Dirty==true?"Unsaved changes":"Saved";
+    void RequireIdle(){if(IsSaving)throw new InvalidOperationException("Wait for the current save to finish");}
     public event Action? Changed;
     public WorkspaceViewModel(string root,bool trackSessions=true)
     {
@@ -43,6 +55,7 @@ public sealed class WorkspaceViewModel : ObservableObject
     public void Message(string text){Status=text;Changed?.Invoke();}
     public void Load(string manifest)
     {
+        RequireIdle();if(HasActiveDataset&&ManifestPath!=manifest.Replace('\\','/'))throw new InvalidOperationException("Close Dataset before opening another dataset");
         if(Session?.Dirty==true)throw new InvalidOperationException("Save Draft or Undo unsaved edits before opening another dataset");
         var data=JsonSerializer.Deserialize<DatasetManifest>(File.ReadAllText(Paths.Read(manifest)),JsonData.Options)!;
         if(data.SchemaVersion!=1||data.ClassesFile!="configs/annotation_classes.json")throw new FormatException("Unsupported adapter manifest");
@@ -81,6 +94,7 @@ public sealed class WorkspaceViewModel : ObservableObject
     }
     public async Task LoadAsync(string manifest)
     {
+        RequireIdle();if(HasActiveDataset&&ManifestPath!=manifest.Replace('\\','/'))throw new InvalidOperationException("Close Dataset before opening another dataset");
         if(Session?.Dirty==true)throw new InvalidOperationException("Save Draft or Undo unsaved edits before opening another dataset");
         var next=await Task.Run(()=>{var prepared=new WorkspaceViewModel(Paths.Root,TrackSessions);prepared.Load(manifest);return prepared;});
         // Publish one prepared snapshot on the caller/UI context; no worker touches live view state.
@@ -121,9 +135,9 @@ public sealed class WorkspaceViewModel : ObservableObject
     public ReviewSummary Summary(ImageRecord r)=>Session?.Current.Identity==r.Identity?ReviewSummary.From(Session.Current):Summaries.GetValueOrDefault(r.Identity)??ReviewSummary.From(r);
     public void Open(ImageRecord record)
     {
-        if(Session?.Dirty==true)throw new InvalidOperationException("Save Draft before navigating; edits are never silently discarded");
+        RequireIdle();if(Session?.Dirty==true)throw new InvalidOperationException("Save Draft before navigating; edits are never silently discarded");
         ValidateSourceImage(record);
-        Source=record;Session=new(Store.LoadLatest(record));SelectedIndex=-1;
+        var prepared=new EditSession(Store.LoadLatest(record));Source=record;Session=prepared;SelectedIndex=-1;SaveError="";
         if(Session.Current.Instances.Count>0)ActiveClass=Session.Current.Instances[0].ClassId;
         if(Session.Current.CorrectionRequired&&string.IsNullOrEmpty(Session.Current.CorrectionBaseline))Session.Current.CorrectionBaseline=GeometryFingerprint(Session.Current);
         Session.Saved();
@@ -142,7 +156,7 @@ public sealed class WorkspaceViewModel : ObservableObject
     }
     public void Edit(Action<ImageRecord> action)
     {
-        if(Session is null)return;
+        RequireIdle();if(Session is null)return;
         Session.Change(action);PersistSession();Message("Unsaved polygon changes — Save Draft; approval is separate");
     }
     public void ChangeClass(int id)
@@ -153,13 +167,15 @@ public sealed class WorkspaceViewModel : ObservableObject
             Edit(r=>r.Instances[SelectedIndex].ClassId=id);
         Changed?.Invoke();
     }
-    public void Undo(){Session?.Undo();PersistSession();if(SaveFeedback=="Save failed")SaveFeedback="No changes to save";Message("Undo");}
-    public void Redo(){Session?.Redo();PersistSession();if(SaveFeedback=="Save failed")SaveFeedback="No changes to save";Message("Redo");}
+    public void Undo(){RequireIdle();Session?.Undo();PersistSession();if(SaveFeedback=="Save failed")SaveFeedback="No changes to save";Message("Undo");}
+    public void Redo(){RequireIdle();Session?.Redo();PersistSession();if(SaveFeedback=="Save failed")SaveFeedback="No changes to save";Message("Redo");}
     public void DeleteSelected()
     {
         if(Session==null||SelectedIndex<0||SelectedIndex>=Session.Current.Instances.Count)return;
-        int i=SelectedIndex;Edit(r=>r.Instances.RemoveAt(i));SelectedIndex=-1;Changed?.Invoke();
+        int i=SelectedIndex;Edit(r=>{var metadata=r.AdditionalMetadata??=new();var deleted=metadata.TryGetValue("deleted_polygons",out var old)?JsonSerializer.Deserialize<List<SegmentationInstance>>(old.GetRawText(),JsonData.Options)!:new List<SegmentationInstance>();deleted.Add(JsonData.Copy(r.Instances[i]));metadata["deleted_polygons"]=JsonSerializer.SerializeToElement(deleted,JsonData.Options);metadata["deleted_extras_confirmed"]=JsonSerializer.SerializeToElement(false);r.Instances.RemoveAt(i);r.CorrectionRequired=true;});SelectedIndex=-1;Changed?.Invoke();
     }
+    public void ResolveDeletedExtras()
+    {Edit(r=>(r.AdditionalMetadata??=new())["deleted_extras_confirmed"]=JsonSerializer.SerializeToElement(true));}
     public void Corrected()
     {
         if(Session==null||Source==null)return;
@@ -174,24 +190,42 @@ public sealed class WorkspaceViewModel : ObservableObject
     public static string GeometryFingerprint(ImageRecord r)=>JsonSerializer.Serialize(r.Instances.Select(i=>i.PolygonPoints),JsonData.Options);
     public void Reject()
     {Edit(r=>{r.ReviewStatus="rejected";r.Quarantined=true;if(!r.QuarantineReasons.Contains("local_soft_reject"))r.QuarantineReasons.Add("local_soft_reject");});}
+    bool PrepareSave(bool approve)
+    {
+        RequireIdle();if(Session==null||Source==null)throw new InvalidOperationException("Open an image first");
+        if(!approve&&!Session.Dirty){SaveError="";SaveFeedback="No changes to save";Message(SaveFeedback);return false;}
+        return true;
+    }
+    ImageRecord SaveCopy()
+    {
+        var record=JsonData.Copy(Session!.Current);record.Quarantined|=Source!.Quarantined;
+        if(Source.HumanReviewStatus=="rejected")record.Quarantined=true;return record;
+    }
+    void SaveCompleted(EditSession session,ImageRecord record,string file,bool approve)
+    {
+        if(Session!=session||Source?.Identity!=record.Identity)throw new InvalidOperationException("Active image changed during save");
+        session.AcceptSaved(record);RevisionPath=Path.GetRelativePath(Paths.Root,file);
+        Summaries[record.Identity]=ReviewSummary.From(record);UpdateProgress();
+        LocalSession.LastSavedIdentity=record.Identity;LocalSession.LastSavedRevision=record.AnnotationVersion;
+        if(approve)LocalSession.LastCompletedIdentity=record.Identity;
+        else if(LocalSession.LastCompletedIdentity==record.Identity&&!Summary(Source!).Approved)LocalSession.LastCompletedIdentity="";
+        PersistSession();SaveError="";SaveFeedback=$"Saved · revision {record.AnnotationVersion} · {DateTime.Now:HH:mm:ss}";Message(SaveFeedback);
+    }
+    void SaveFailed(Exception ex){SaveError=$"{ex.GetType().Name}: {ex.Message}";SaveFeedback="Save failed";Message("Save failed ? "+SaveError);}
     public string Save(bool approve)
     {
-        if(Session==null||Source==null)throw new InvalidOperationException("Open an image first");
-        // Original manifest policy is authoritative; editing geometry never clears split hold.
-        Session.Current.Quarantined|=Source.Quarantined;
-        if(Source.HumanReviewStatus=="rejected")Session.Current.Quarantined=true;
-        if(!approve&&!Session.Dirty){SaveFeedback="No changes to save";Message(SaveFeedback);return "";}
-        try
-        {
-            string file=Store.Save(Session.Current,Reviewer,approve);Session.Saved();RevisionPath=Path.GetRelativePath(Paths.Root,file);
-            Summaries[Source.Identity]=ReviewSummary.From(Session.Current);UpdateProgress();
-            LocalSession.LastSavedIdentity=Source.Identity;LocalSession.LastSavedRevision=Session.Current.AnnotationVersion;
-            if(approve)LocalSession.LastCompletedIdentity=Source.Identity;
-            else if(LocalSession.LastCompletedIdentity==Source.Identity&&!Summary(Source).Approved)LocalSession.LastCompletedIdentity="";
-            PersistSession();
-            SaveFeedback=$"Saved · revision {Session.Current.AnnotationVersion} · {DateTime.Now:HH:mm:ss}";
-            Message(SaveFeedback);return file;
-        }
-        catch(Exception ex){SaveFeedback="Save failed";Message($"Save failed · {ex.GetType().Name}: {ex.Message}");throw;}
+        if(!PrepareSave(approve))return "";
+        var session=Session!;var record=SaveCopy();IsSaving=true;Changed?.Invoke();
+        try{string file=Store.Save(record,Reviewer,approve);SaveCompleted(session,record,file,approve);return file;}
+        catch(Exception ex){SaveFailed(ex);throw;}
+        finally{IsSaving=false;Changed?.Invoke();}
+    }
+    public async Task<string> SaveAsync(bool approve=false)
+    {
+        if(!PrepareSave(approve))return "";
+        var session=Session!;var record=SaveCopy();string reviewer=Reviewer;IsSaving=true;Changed?.Invoke();
+        try{string file=await Task.Run(()=>Store.Save(record,reviewer,approve));SaveCompleted(session,record,file,approve);return file;}
+        catch(Exception ex){SaveFailed(ex);throw;}
+        finally{IsSaving=false;Changed?.Invoke();}
     }
 }

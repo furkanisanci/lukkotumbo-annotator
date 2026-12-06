@@ -16,6 +16,7 @@ public sealed class LocalSession
     public string Search { get; set; }="";
     public string Filter { get; set; }="All statuses";
     public string Sort { get; set; }="Manifest order";
+    public string SourceClass { get; set; }="All source classes";
     public string Queue { get; set; }="pending_review";
     public string Tool { get; set; }="select";
     public bool ShowMasks { get; set; }=true;

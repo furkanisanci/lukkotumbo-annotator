@@ -1,6 +1,6 @@
-﻿# Annotator setup
+# Annotator setup
 
-Requires Windows and .NET SDK 10.0 (validated with 10.0.301). The launcher disables SDK telemetry and HTTPS development-certificate generation and uses .runtime for CLI, NuGet, temp and output files. It preserves existing files. NuGet.Config pins the official package source; project files pin Avalonia 12.0.5 and CommunityToolkit.Mvvm 8.4.1.
+Source development requires Windows and .NET SDK 10.0 (validated with 10.0.301). For self-contained manual use, see [portable release](PORTABLE_RELEASE.md). The launcher disables SDK telemetry and HTTPS development-certificate generation and uses .runtime for CLI, NuGet, temp and output files. It preserves existing files. NuGet.Config pins the official package source; project files pin Avalonia 12.0.5 and CommunityToolkit.Mvvm 8.4.1.
 
 Run run.ps1 -BuildOnly, -Tests, -UiTests, -V12Tests and -Demo from this checkout. No Python, CUDA, dataset or model is needed for build, 47 pure Core checks, 28 existing synthetic UI checks and 30 V1.2 persistence/session UI checks. Integrated Core mode adds two real-data checks. Synthetic images are generated, not copied road images. Offline use requires restored packages; first restore needs package access. See ANNOTATOR_V1_2_STORAGE.md and ANNOTATOR_V1_2_RESUME.md for save/restart semantics and required manual acceptance.
 

@@ -100,6 +100,8 @@ public sealed class PathPolicy
         var full=Read(relative);
         var name=relative.Replace('\\','/');
         if (!name.StartsWith("annotations/desktop-review/",StringComparison.Ordinal) &&
+            !name.StartsWith("datasets/imports/",StringComparison.Ordinal) &&
+            !name.StartsWith("datasets/working/",StringComparison.Ordinal) &&
             !name.StartsWith("annotations/.local-session/",StringComparison.Ordinal) &&
             !name.StartsWith("datasets/working/labels/",StringComparison.Ordinal) &&
             !name.StartsWith(".runtime/annotator-jobs/",StringComparison.Ordinal))
@@ -184,6 +186,8 @@ public sealed class EditSession
 {
     public ImageRecord Current { get; private set; }
     readonly Stack<ImageRecord> undo=[];readonly Stack<ImageRecord> redo=[];
+    public bool CanUndo=>undo.Count>0;
+    public bool CanRedo=>redo.Count>0;
     string baseline;
     static string Fingerprint(ImageRecord r){var c=JsonData.Copy(r);c.AnnotationVersion=0;c.Timestamp="";c.Reviewer="";return JsonSerializer.Serialize(c,JsonData.Options);}
     public bool Dirty => Fingerprint(Current)!=baseline;
@@ -192,6 +196,7 @@ public sealed class EditSession
     {
         var before=JsonData.Copy(Current);
         try {mutation(Current);}catch{Current=before;throw;}
+        if(Fingerprint(before)==Fingerprint(Current))return;
         if(before.Instances.Count!=Current.Instances.Count||before.Instances.Zip(Current.Instances).Any(pair=>pair.First.ClassId!=pair.Second.ClassId||!pair.First.PolygonPoints.SequenceEqual(pair.Second.PolygonPoints)))
         {Current.DesktopHumanReviewed=false;Current.DesktopHumanReviewedAt="";}
         undo.Push(before);redo.Clear();
@@ -201,6 +206,7 @@ public sealed class EditSession
     public void Undo(){if(undo.TryPop(out var r)){redo.Push(Current);Restore(r);}}
     public void Redo(){if(redo.TryPop(out var r)){undo.Push(Current);Restore(r);}}
     public void Saved(){baseline=Fingerprint(Current);}
+    public void AcceptSaved(ImageRecord committed){if(committed.Identity!=Current.Identity)throw new InvalidOperationException("Saved identity mismatch");Current=JsonData.Copy(committed);Saved();}
 }
 
 public sealed class RevisionStore(PathPolicy paths, HashSet<int> classes)
@@ -268,6 +274,7 @@ public sealed class RevisionStore(PathPolicy paths, HashSet<int> classes)
         snapshot.AnnotationVersion=current+1;
         // TXT first, authoritative JSON commit LAST. Orphan TXT is never a committed revision.
         snapshot.WorkingExport=WorkingLabels.Prepare(paths,snapshot,classes);
+        if(approve&&snapshot.WorkingExport.State!="complete")throw new InvalidOperationException("Incomplete working labels cannot be approved: "+snapshot.WorkingExport.Reason);
         var file=paths.Write("annotations/desktop-review/"+Key(record)+$"/v{snapshot.AnnotationVersion:D8}.json");
         var temporary=paths.Write("annotations/desktop-review/"+Key(record)+"/"+Guid.NewGuid().ToString("N")+".pending");
         // No replace/delete of any previous correct version, even on failure/race.
