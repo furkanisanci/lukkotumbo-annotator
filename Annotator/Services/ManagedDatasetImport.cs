@@ -145,24 +145,88 @@ public sealed class ManagedDatasetImport(PathPolicy paths,CancellationToken canc
         p.Images=p.Entries.Count;if(p.Images==0)throw new FormatException("No readable JPG/JPEG/PNG images found");if(p.Formats.Count>0)p.Kind="yolo";
         var used=p.Entries.Where(e=>e.Label!=null).Select(e=>e.Label!).ToHashSet(StringComparer.OrdinalIgnoreCase);p.UnpairedTextFiles=files.Where(f=>Path.GetExtension(f).Equals(".txt",StringComparison.OrdinalIgnoreCase)&&!used.Contains(Relative(f))).Select(Relative).ToList();return p;
     }
-    public string? Existing(Preview preview)
+    static string LogicalImagePath(string path)
     {
-        string folder=paths.Read("datasets/imports/registered");if(!Directory.Exists(folder)||preview.Entries.Count==0)return null;
-        foreach(string file in Directory.EnumerateFiles(folder,"desktop-manifest.json",SearchOption.AllDirectories))
+        string[] parts = path.Split('/');
+        for (int i = 0; i + 1 < parts.Length; i++)
         {
-            cancellation.ThrowIfCancellationRequested();var data=JsonSerializer.Deserialize<DatasetManifest>(File.ReadAllText(paths.Read(Relative(file))),JsonData.Options);
-            if(data?.Records.Count!=preview.Entries.Count)continue;
-            var records=data.Records.ToDictionary(r=>r.SourceImageId);
-            if(preview.Entries.All(e=>records.TryGetValue(e.RelativeImage,out var r)&&r.OriginalAnnotation==e.OriginalAnnotation&&SessionStateStore.SourceHash(r)==e.ImageSha256))return Relative(file);
-        }return null;
+            if (parts[i] != "images") continue;
+            int start = i > 0 && parts[i - 1] is "train" or "valid" or "val" or "test" ? i - 1 : i;
+            return string.Join('/', parts.Skip(start));
+        }
+        return path;
     }
+
+    string SourceLabelHash(string? label) => label == null ? HashText("") : Hash(Safe(label));
+
+    bool Matches(Preview preview, DatasetManifest manifest, Dictionary<string,int>? mapping)
+    {
+        if (manifest.Records.Count != preview.Entries.Count ||
+            manifest.Records.Any(record => !record.DatasetSource.StartsWith("desktop-import/", StringComparison.Ordinal)))
+            return false;
+        if (mapping != null && manifest.ImportMapping is {} known &&
+            (known.Count != mapping.Count || known.Any(pair => !mapping.TryGetValue(pair.Key, out int target) || target != pair.Value)))
+            return false;
+        var matched = new HashSet<string>(StringComparer.Ordinal);
+        var records = manifest.Records.ToLookup(r => LogicalImagePath(r.SourceImageId), StringComparer.Ordinal);
+        foreach (var entry in preview.Entries)
+        {
+            var candidates = records[LogicalImagePath(entry.RelativeImage)];
+            var record = candidates.SingleOrDefault(r => r.SourceImageId == entry.RelativeImage)
+                ?? (candidates.Count() == 1 ? candidates.First() : null);
+            if (record == null || !matched.Add(record.SourceImageId) || record.OriginalAnnotation != entry.OriginalAnnotation ||
+                SessionStateStore.SourceHash(record) != entry.ImageSha256 || Hash(paths.Read(record.Image)) != entry.ImageSha256 ||
+                SourceLabelHash(entry.Label) != SourceLabelHash(record.SourceAnnotation))
+                return false;
+            if (mapping == null) continue;
+            if (record.AdditionalMetadata?.ContainsKey("source_annotations_unmapped") == true) return false;
+            if (record.Instances.Count != entry.Rows.Count ||
+                !entry.Rows.Zip(record.Instances).All(pair =>
+                    mapping[pair.First.SourceClassId] == pair.Second.ClassId &&
+                    preview.Classes[pair.First.SourceClassId] == pair.Second.OriginalClass))
+                return false;
+        }
+        return true;
+    }
+
+    string? Existing(Preview preview, Dictionary<string,int>? mapping)
+    {
+        string folder = paths.Read("datasets/imports/registered");
+        if (!Directory.Exists(folder) || preview.Entries.Count == 0) return null;
+        var matches = new List<(string Path, DatasetManifest Data)>();
+        foreach (string file in Directory.EnumerateFiles(folder, "desktop-manifest.json", SearchOption.AllDirectories))
+        {
+            cancellation.ThrowIfCancellationRequested();
+            string relative = Relative(file);
+            var data = JsonSerializer.Deserialize<DatasetManifest>(File.ReadAllText(paths.Read(relative)), JsonData.Options);
+            if (data != null && Matches(preview, data, mapping)) matches.Add((relative, data));
+        }
+        if (matches.Count <= 1) return matches.Count == 1 ? matches[0].Path : null;
+        var saved = matches.Where(match => match.Data.Records.Any(r =>
+            Directory.Exists(paths.Read("annotations/desktop-review/" + RevisionStore.Key(r))))).ToList();
+        if (saved.Count == 1) return saved[0].Path;
+        throw new IOException("Multiple registrations match this input. Reopen the intended registration from Registered datasets or select its class mapping.");
+    }
+
     public object Register(Preview preview,string mappingJson,bool imagesOnly=false)
     {
         using var map=JsonDocument.Parse(mappingJson);if(map.RootElement.ValueKind!=JsonValueKind.Object)throw new FormatException("Mapping must be an object");
         var mapping=map.RootElement.EnumerateObject().ToDictionary(p=>p.Name,p=>p.Value.TryGetInt32(out int v)&&v is 0 or 1?v:throw new FormatException("Only explicit targets 0/1 allowed"));
-        if(imagesOnly&&Existing(preview) is string existing)return new{manifest=existing,already_registered=true};
         if(!imagesOnly&&preview.Classes.Keys.Any(k=>!mapping.ContainsKey(k)))throw new FormatException("Explicit mapping required for every source class");
-        string id=preview.Manifest==null?FolderIdentity(preview,mapping):HashText(JsonSerializer.Serialize(preview.Manifest,JsonData.Options))[..24];string prefix="datasets/imports/registered/"+id;string manifest=prefix+"/desktop-manifest.json";
+        if (Existing(preview, imagesOnly ? null : mapping) is string existing)
+            return new { manifest = existing, already_registered = true };
+        string id;
+        if (preview.Manifest == null)
+        {
+            var normalized = preview.Entries.Select(e => new[] { LogicalImagePath(e.RelativeImage), e.ImageSha256, SourceLabelHash(e.Label) })
+                .OrderBy(e => e[0], StringComparer.Ordinal).ThenBy(e => e[1], StringComparer.Ordinal).ThenBy(e => e[2], StringComparer.Ordinal);
+            id = HashText(JsonSerializer.Serialize(new { entries = normalized, imagesOnly,
+                mapping = mapping.OrderBy(p => p.Key, StringComparer.Ordinal),
+                classes = preview.Classes.OrderBy(p => p.Key, StringComparer.Ordinal) }))[..24];
+        }
+        else id = HashText(JsonSerializer.Serialize(preview.Manifest, JsonData.Options))[..24];
+        string prefix = "datasets/imports/registered/" + id;
+        string manifest = prefix + "/desktop-manifest.json";
         if(File.Exists(paths.Read(manifest)))return new{manifest,already_registered=true};
         var records=preview.Manifest?.Records??new List<ImageRecord>();
         foreach(var e in preview.Entries)
@@ -174,7 +238,12 @@ public sealed class ManagedDatasetImport(PathPolicy paths,CancellationToken canc
             int index=0;foreach(var row in imagesOnly?new List<Row>():e.Rows)r.Instances.Add(new(){InstanceId=HashText(e.RelativeImage+":"+index++)[..24],ClassId=mapping[row.SourceClassId],OriginalClass=preview.Classes[row.SourceClassId],BoxPrompt=row.Box,PolygonPoints=row.Polygon});records.Add(r);
         }
         Write(prefix+"/import-audit-"+Guid.NewGuid().ToString("N")+".json",preview);
-        cancellation.ThrowIfCancellationRequested();Write(manifest,new DatasetManifest{SchemaVersion=1,Records=records});return new{manifest,already_registered=false};
+        cancellation.ThrowIfCancellationRequested();string temporary = manifest + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        Write(temporary, new DatasetManifest { SchemaVersion = 1, Records = records,
+            ImportMapping = preview.Manifest == null && !imagesOnly ? mapping : null });
+        try { File.Move(paths.Write(temporary), paths.Write(manifest)); }
+        catch (IOException) when (File.Exists(paths.Read(manifest))) { return new { manifest, already_registered = true }; }
+        return new { manifest, already_registered = false };
     }
     public async Task<string> Run(string action,string input,string mapping)
     {

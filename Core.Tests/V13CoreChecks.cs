@@ -17,14 +17,14 @@ public static class V13CoreChecks
             var paths=new PathPolicy(root);
             return(paths,new RevisionStore(paths,[0,1]),new(){DatasetSource="v13-fixture",SourceImageId="train/a.png",Image="datasets/raw/image.png",SourceAnnotation="datasets/raw/image.txt",OriginalAnnotation="source annotation",Width=100,Height=100,OriginalSplit="train",Split="train",Quarantined=true,Instances=[new(){InstanceId="stable-object",ClassId=0,PolygonPoints=[new(.1,.1),new(.8,.1),new(.5,.8)]}]});
         }
-        Test("image copied byte-exact once and versioned labels paired",()=>{
+        Test("image copied byte-exact once and canonical label replaced",()=>{
             var(p,s,r)=Fixture();s.Save(r,"",false);var e=r.WorkingExport!;string image=p.Read(e.ImagePath);var time=File.GetLastWriteTimeUtc(image);var firstLabel=File.ReadAllBytes(p.Read(e.PairedLabelPath));
             Check(File.ReadAllBytes(image).SequenceEqual(File.ReadAllBytes(p.Read(r.Image))));r.Instances[0].ClassId=1;s.Save(r,"",false);
-            Check(r.WorkingExport!.ImagePath==e.ImagePath&&File.GetLastWriteTimeUtc(image)==time&&r.WorkingExport.PairedLabelPath!=e.PairedLabelPath&&File.ReadAllBytes(p.Read(e.PairedLabelPath)).SequenceEqual(firstLabel));
+            Check(r.WorkingExport!.ImagePath==e.ImagePath&&File.GetLastWriteTimeUtc(image)==time&&r.WorkingExport.PairedLabelPath==e.PairedLabelPath&&!File.ReadAllBytes(p.Read(e.PairedLabelPath)).SequenceEqual(firstLabel));
             Check(Directory.GetFiles(Path.GetDirectoryName(image)!).Length==1&&File.ReadAllText(p.Read(r.SourceAnnotation))=="source annotation");
         });
         Test("portable export uses same basename and preserves independent holds",()=>{
-            var(p,s,r)=Fixture();string folder=WorkingDataset.Export(p,[r],s);using var doc=JsonDocument.Parse(File.ReadAllText(p.Read(folder+"/export-manifest.json")));var entry=doc.RootElement.GetProperty("records")[0];
+            var(p,s,r)=Fixture();s.Save(r,"",false);string folder=WorkingDataset.Export(p,[r],s);using var doc=JsonDocument.Parse(File.ReadAllText(p.Read(folder+"/export-manifest.json")));var entry=doc.RootElement.GetProperty("records")[0];
             string image=entry.GetProperty("image").GetString()!,label=entry.GetProperty("label").GetString()!;
             Check(Path.GetFileNameWithoutExtension(image)==Path.GetFileNameWithoutExtension(label)&&File.Exists(p.Read(folder+"/"+image))&&File.Exists(p.Read(folder+"/"+label)));
             Check(entry.GetProperty("quarantined").GetBoolean()&&!entry.GetProperty("training_approval").GetBoolean()&&entry.GetProperty("original_split").GetString()=="train");
@@ -44,15 +44,15 @@ public static class V13CoreChecks
         Test("malformed source label requires corrected review status",()=>{
             var(p,s,r)=Fixture();r.AdditionalMetadata=new(){{"import_label_errors",JsonSerializer.SerializeToElement(new[]{"bad row"})}};s.Save(r,"",false);Check(r.WorkingExport!.State=="incomplete");r.ReviewStatus="corrected";s.Save(r,"",false);Check(r.WorkingExport.State=="complete");
         });
-        Test("paired label tamper rejected on restart",()=>{
-            var(p,s,r)=Fixture();var source=JsonData.Copy(r);s.Save(r,"",false);File.AppendAllText(p.Read(r.WorkingExport!.PairedLabelPath),"tamper");Check(s.LoadLatest(source).AnnotationVersion==0);
+        Test("paired label tamper does not hide JSON and is repaired on reconciliation",()=>{
+            var(p,s,r)=Fixture();var source=JsonData.Copy(r);s.Save(r,"",false);File.AppendAllText(p.Read(r.WorkingExport!.PairedLabelPath),"tamper");Check(s.LoadLatest(source).AnnotationVersion==1&&s.NeedsReconciliation(r));s.Reconcile(source);Check(WorkingLabels.Verify(p,r,r.WorkingExport!,[0,1]));
         });
         Test("working image tamper blocks portable export",()=>{
             var(p,s,r)=Fixture();s.Save(r,"",false);File.AppendAllText(p.Read(r.WorkingExport!.ImagePath),"tamper");bool rejected=false;try{WorkingDataset.Export(p,[r],s);}catch(IOException){rejected=true;}Check(rejected);
         });
         Test("dataset sources isolate same filename and working directories",()=>{
             var(p,s,r)=Fixture();var b=JsonData.Copy(r);b.DatasetSource="v13-second";s.Save(r,"",false);s.Save(b,"",false);Check(r.Identity!=b.Identity&&r.WorkingExport!.ImagePath!=b.WorkingExport!.ImagePath);
-            string bundle=WorkingDataset.Export(p,[r,b],s);Check(bundle.StartsWith(WorkingDataset.LabeledRoot+"/export-bundles/")&&s.LoadLatest(r).AnnotationVersion==1&&s.LoadLatest(b).AnnotationVersion==1);
+            string bundle=WorkingDataset.Export(p,[r,b],s);Check(bundle.StartsWith(WorkingDataset.ExportRoot+"/bundles/")&&s.LoadLatest(r).AnnotationVersion==1&&s.LoadLatest(b).AnnotationVersion==1);
         });
         Test("unresolved component grouping cannot gain training approval",()=>{
             var(p,s,r)=Fixture();r.Quarantined=false;r.AdditionalMetadata=new(){{"deleted_polygons",JsonSerializer.SerializeToElement(new[]{r.Instances[0]})},{"deleted_extras_confirmed",JsonSerializer.SerializeToElement(false)}};

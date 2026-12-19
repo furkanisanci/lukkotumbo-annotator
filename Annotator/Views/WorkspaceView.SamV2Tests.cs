@@ -34,7 +34,11 @@ public partial class WorkspaceView
                 var copy=JsonData.Copy(Model.Session.Current);
                 Check(copy.Instances[Model.SelectedIndex].AdditionalMetadata!["geometry_metrics"].GetRawText()==instance.AdditionalMetadata["geometry_metrics"].GetRawText(),"metrics round trip "+record.SourceImageId);
                 var fixtureRoot=Model.Paths.Write(folder+"/isolated-revisions");Directory.CreateDirectory(fixtureRoot);
-                var store=new RevisionStore(new PathPolicy(fixtureRoot),new HashSet<int>{0,1});
+                var fixturePaths = new PathPolicy(fixtureRoot);
+                string fixtureImage = fixturePaths.Read(copy.Image);
+                Directory.CreateDirectory(Path.GetDirectoryName(fixtureImage)!);
+                if (!File.Exists(fixtureImage)) File.Copy(Model.Paths.Read(copy.Image), fixtureImage, false);
+                var store=new RevisionStore(fixturePaths,new HashSet<int>{0,1});
                 store.Save(copy,"synthetic-test",false);var loaded=store.LoadLatest(frozen);
                 Check(loaded.AnnotationVersion==1&&loaded.Instances[Model.SelectedIndex].AdditionalMetadata!["raw_mask"].GetString()==instance.AdditionalMetadata["raw_mask"].GetString()&&loaded.ReviewStatus!="approved_for_training","atomic draft/reload raw reference "+record.SourceImageId);
                 bool blocked=false;try{store.Save(copy,"synthetic-test",true);}catch(InvalidOperationException){blocked=true;}catch(FormatException){blocked=true;}

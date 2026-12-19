@@ -28,7 +28,7 @@ public partial class WorkspaceView
             Press(Key.Right);Check(busy&&m.IsSaving&&ToolbarSaveState=="Saving..."&&m.Source.Identity==first,"Saving shown before completed write and before navigation");
             bool guarded=false;try{m.Edit(r=>r.Instances.Clear());}catch(InvalidOperationException){guarded=true;}Check(guarded,"background save blocks mutation of the live source session");
             await Settled();Check(m.Source.Identity!=first&&!m.Session!.Dirty,"Right arrow automatically saves then navigates");
-            Check(ToolbarSaveState=="Auto-saved ✓","success indicator appears only after completed save");
+            Check(ToolbarSaveState=="Auto-saved ✓ — Output updated","success indicator appears only after completed save");
             Check(!((IClassicDesktopStyleApplicationLifetime)Application.Current!.ApplicationLifetime!).Windows.Any(w=>w.Title=="Unsaved changes"),"successful navigation has no save confirmation");
             Press(Key.Left);await Settled();Check(m.Source.Identity==first&&m.Session!.Current.Instances[0].PolygonPoints.SequenceEqual(geometry),"return restores exact automatic revision");
             int version=m.Session!.Current.AnnotationVersion;Press(Key.Right);await Settled();Press(Key.Left);await Settled();Check(m.Session!.Current.AnnotationVersion==version,"clean navigation creates no extra revision");
@@ -75,7 +75,7 @@ public partial class WorkspaceView
             Edit();geometry=m.Session.Current.Instances[0].PolygonPoints.ToList();string manifest=m.ManifestPath;await RequestCloseDataset();
             Check(!m.HasActiveDataset&&list.ItemCount==0&&e.CurrentImage==null,"Close Dataset automatically saves and clears active view");
             m.Load(manifest);m.Open(m.Records[0]);e.OpenImage(m.Paths.Read(m.Source!.Image));RefreshList();Check(m.Session!.Current.Instances[0].PolygonPoints.SequenceEqual(geometry),"closed dataset reopens saved progress");
-            await Task.Delay(2200);Check(ToolbarSaveState=="Saved","success flash expires to correct clean state");
+            await Task.Delay(2200);Check(ToolbarSaveState=="Saved — No changes","success flash expires to correct clean state");
             // Real Window.Closing path, on an isolated owned child window.
             var child=new WorkspaceView(["--manifest",manifest],m.Paths.Root);var window=new Window{Title="V151 auto-save exit fixture",Width=1100,Height=750,Content=child};windows.Add(window);window.Show();while(child.busy)await Task.Delay(20);await Task.Delay(150);
             child.Model.Edit(r=>r.Instances[0].ClassId=r.Instances[0].ClassId==0?1:0);int expected=child.Model.Session!.Current.Instances[0].ClassId;var source=child.Model.Source!;

@@ -14,7 +14,10 @@ public partial class WorkspaceView
     {
         this.FindControl<Button>("CloseDataset")!.Click+=async(_,_)=>await RequestCloseDataset();
         this.FindControl<Button>("CancelImport")!.Click+=(_,_)=>importCancellation?.Cancel();
-        this.FindControl<Button>("WorkspaceSettings")!.Click+=async(_,_)=>await WorkspaceSetup();
+        this.FindControl<Button>("WorkspaceSettings")!.Click += async (_, _) => await ConfigureFolder(false);
+        this.FindControl<Button>("SamSettings")!.Click += async (_, _) => await ConfigureFolder(true);
+        this.FindControl<Button>("OpenWorkspace")!.Click += (_, _) => Safe(() =>
+            Process.Start(new ProcessStartInfo(Model.Paths.Root) { UseShellExecute = true }));
         this.FindControl<Button>("ImportFolder")!.Click+=async(_,_)=>await PickImport(true);
         this.FindControl<Button>("ImportFile")!.Click+=async(_,_)=>await PickImport(false);
         this.FindControl<Button>("OpenRegistered")!.Click+=(_,_)=>{if(this.FindControl<ComboBox>("RegisteredDatasets")!.SelectedItem is string path)LoadManifest(path);};
@@ -25,27 +28,80 @@ public partial class WorkspaceView
             catch(Exception ex){Model.Message("Working export failed: "+ex.Message);}
             finally{busy=false;IsEnabled=true;Update();}
         };
-        this.FindControl<Button>("OpenLabeled")!.Click+=(_,_)=>{
-            try{foreach(var record in Model.Records)WorkingDataset.ProjectLegacy(Model.Paths,Model.Store.LoadLatest(record));}
-            catch(Exception ex){Model.Message("Legacy output projection stopped safely: "+ex.Message);return;}
-            string folder=Model.Paths.Write(WorkingDataset.LabeledRoot);Directory.CreateDirectory(folder);
+        this.FindControl<Button>("OpenLabeled")!.Click+=(_,_)=>Safe(()=>{
+            if (Model.Source is not {} source) return;
+            string folder = Model.Paths.Write(WorkingDataset.FolderFor([source]));
+            Directory.CreateDirectory(folder);
             Process.Start(new ProcessStartInfo(folder){UseShellExecute=true});
-        };
+        });
+        this.FindControl<Button>("ConfirmNegative")!.Click+=async(_,_)=>await ShowNegativeConfirmation();
         this.FindControl<Button>("ResolveDeleted")!.Click+=async(_,_)=>{
             if(busy||Model.Session==null)return;
             bool confirmed=await ConfirmExtras();if(confirmed)Safe(Model.ResolveDeletedExtras);
         };
         RefreshRegistered();
     }
-    async Task WorkspaceSetup()
+    async Task ShowNegativeConfirmation()
     {
-        if(busy||prompting||TopLevel.GetTopLevel(this) is not Window owner)return;
-        var dialog=new Window{Title="Workspace / MobileSAM setup",Width=650,Height=350,WindowStartupLocation=WindowStartupLocation.CenterOwner};
-        var information=new TextBlock{Text="Workspace: "+Model.Paths.Root+"\n\n"+RuntimeWorkspace.SamStatus(Model.Paths)+"\n\nManual folder/ZIP import, polygons, drafts and working export need no Python. SAM assistance requires the prepared Detector workspace, local Python/PyTorch, model weights and the existing bridge script. Nothing will be downloaded automatically.",TextWrapping=Avalonia.Media.TextWrapping.Wrap};
-        var choose=new Button{Content="Choose workspace folder (applies on next launch)"};var close=new Button{Content="Close"};
-        dialog.Content=new StackPanel{Margin=new Thickness(20),Spacing=15,Children={information,choose,close}};
-        choose.Click+=async(_,_)=>{try{var picked=await dialog.StorageProvider.OpenFolderPickerAsync(new(){Title="Choose existing Detector workspace or empty manual workspace",AllowMultiple=false});string? root=picked.FirstOrDefault()?.TryGetLocalPath();if(root!=null){RuntimeWorkspace.Choose(root);information.Text="Workspace saved for next launch. Save current drafts, close, then double-click the EXE again. Existing data remains in its original workspace.";}}catch(Exception ex){information.Text="Workspace not changed: "+ex.Message;}};
-        close.Click+=(_,_)=>dialog.Close();await dialog.ShowDialog(owner);
+        if (busy || prompting || editor.IsInteracting || Model.Session?.Current.Instances.Count != 0 ||
+            TopLevel.GetTopLevel(this) is not Window owner) return;
+        prompting = true;
+        try
+        {
+            var dialog = new Window { Title = "Confirm empty image", Width = 480, Height = 190,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner };
+            var confirm = new Button { Content = "Confirm both classes absent" };
+            var cancel = new Button { Content = "Cancel" };
+            dialog.Content = new StackPanel { Margin = new Thickness(20), Spacing = 12,
+                Children = { new TextBlock { Text = "Confirm this image contains neither potholes nor speed bumps. Saving will create an empty working label.", TextWrapping = Avalonia.Media.TextWrapping.Wrap }, confirm, cancel } };
+            confirm.Click += (_, _) => dialog.Close(true);
+            cancel.Click += (_, _) => dialog.Close(false);
+            if (await dialog.ShowDialog<bool>(owner)) Safe(Model.ConfirmNegative);
+        }
+        finally { prompting = false; Update(); }
+    }
+    async Task ConfigureFolder(bool backend)
+    {
+        if (busy || prompting || TopLevel.GetTopLevel(this) is not Window owner) return;
+        var dialog = new Window
+        {
+            Title = backend ? "MobileSAM backend" : "Annotation Workspace",
+            Width = 650, Height = 300, WindowStartupLocation = WindowStartupLocation.CenterOwner
+        };
+        var information = new TextBlock
+        {
+            Text = backend ? RuntimeWorkspace.SamStatus(Model.Paths) : "Current workspace: " + Model.Paths.Root,
+            TextWrapping = Avalonia.Media.TextWrapping.Wrap
+        };
+        var choose = new Button { Content = backend ? "Choose Detector backend folder" : "Choose workspace folder for next launch" };
+        var close = new Button { Content = "Close" };
+        dialog.Content = new StackPanel { Margin = new Thickness(20), Spacing = 15, Children = { information, choose, close } };
+        choose.Click += async (_, _) =>
+        {
+            try
+            {
+                var picked = await dialog.StorageProvider.OpenFolderPickerAsync(new()
+                {
+                    Title = backend ? "Choose Detector backend folder" : "Choose existing annotation workspace",
+                    AllowMultiple = false
+                });
+                if (picked.FirstOrDefault()?.TryGetLocalPath() is not string folder) return;
+                if (backend)
+                {
+                    RuntimeWorkspace.ChooseBackend(folder, Model.Paths);
+                    information.Text = RuntimeWorkspace.SamStatus(Model.Paths);
+                    Update();
+                }
+                else
+                {
+                    RuntimeWorkspace.Choose(folder);
+                    information.Text = "Next launch: " + folder + "\nCurrent workspace: " + Model.Paths.Root;
+                }
+            }
+            catch (Exception ex) { information.Text = ex.Message; }
+        };
+        close.Click += (_, _) => dialog.Close();
+        await dialog.ShowDialog(owner);
     }
     async Task ConfirmReject()
     {

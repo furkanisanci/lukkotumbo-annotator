@@ -57,8 +57,8 @@ public partial class WorkspaceView
             Check(!m.Session.Dirty,"E undo returns clean saved baseline");
             var textbox=this.FindControl<TextBox>("Reviewer")!;textbox.Text="test reviewer";Press(textbox,Key.Z,KeyModifiers.Control);Check(!m.Session.Dirty&&m.Session.Current.AnnotationVersion==saved,"G text-focused Ctrl Z cannot mutate polygons");
             m.SelectedIndex=0;var cleanBefore=m.Session.Current.Instances[0].PolygonPoints.ToList();m.Edit(r=>r.Instances[0].PolygonPoints[0]=new(.19,.17));WindowKey(Key.Z,KeyModifiers.Control);
-            Press(e,Key.Right);await Task.Delay(50);string second=m.Source!.Identity;WindowKey(Key.Z,KeyModifiers.Control);Check(second!=m.Records[0].Identity&&m.Source.Identity==second&&!m.Session!.Dirty,"F navigation creates fresh per-image undo history");
-            Press(e,Key.Left);await Task.Delay(50);Check(m.Session!.Current.AnnotationVersion==saved&&m.Session.Current.Instances[0].PolygonPoints.SequenceEqual(cleanBefore),"F reopening first image restores disk state rather than unrelated history");
+            Press(e,Key.Right);while(busy)await Task.Delay(20);string second=m.Source!.Identity;WindowKey(Key.Z,KeyModifiers.Control);Check(second!=m.Records[0].Identity&&m.Source.Identity==second&&!m.Session!.Dirty,"F navigation creates fresh per-image undo history");
+            Press(e,Key.Left);while(busy)await Task.Delay(20);Check(m.Session!.Current.AnnotationVersion==saved&&m.Session.Current.Instances[0].PolygonPoints.SequenceEqual(cleanBefore),"F reopening first image restores disk state rather than unrelated history");
             Check(!RuntimeWorkspace.SamAvailable(m.Paths)&&RuntimeWorkspace.SamStatus(m.Paths).Contains("Manual annotation ready"),"standalone missing SAM preflight is informative");
             Check(!this.FindControl<Button>("SamBox")!.IsEnabled,"missing SAM disables assist while manual controls remain available");
             foreach(var size in new[]{new Size(1366,768),new Size(1093,614),new Size(1920,1080)})

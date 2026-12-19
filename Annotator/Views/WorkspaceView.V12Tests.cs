@@ -34,26 +34,26 @@ public partial class WorkspaceView
             Check(m.Source!.Identity==failed.Identity,"fresh dataset starts first available identity");
             Check(m.Summary(valid).SamGeometryValid&&m.Summary(valid).Matches("pending_review")&&!m.Summary(valid).Approved,"valid SAM proposal remains pending human review");
             Check(m.Summary(failed).Matches("sam_failed")&&m.Summary(failed).Matches("needs_correction"),"failed SAM participates in orthogonal queues");
-            w.FindControl<Button>("HumanReviewed")!.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
-            Check(m.Session!.Current.DesktopHumanReviewed&&m.Session.Current.HumanReviewStatus=="pending_review"&&m.Session.Current.CorrectionRequired&&m.Session.Current.Quarantined&&m.Session.Current.ReviewStatus!="approved_for_training","explicit human-reviewed action is separate from raw review history correction and approval");m.Undo();
+            m.Reviewed();
+            Check(m.Session!.Current.DesktopHumanReviewed&&m.Session.Current.HumanReviewStatus=="pending_review"&&m.Session.Current.CorrectionRequired&&m.Session.Current.Quarantined&&m.Session.Current.ReviewStatus!="approved_for_training","internal human review metadata remains separate from correction and approval");m.Undo();
             var imageBytes=File.ReadAllBytes(m.Paths.Read(failed.Image));var labelBytes=File.ReadAllBytes(m.Paths.Read(failed.SourceAnnotation));
             m.SelectedIndex=0;e.BeginPolygon();foreach(var p in triangle)e.AddVertex(p);e.ClosePolygon();
             Check(m.Session!.Current.Instances.Count==2&&m.Session.Current.Instances[0].InstanceId=="failed-source-box"&&m.Session.Current.Instances[0].PolygonPoints.SequenceEqual(triangle),"manual polygon fills selected failed bbox preserving other instance");
             var saveTimer=System.Diagnostics.Stopwatch.StartNew();Press(w.FindControl<TextBox>("Reviewer")!,Key.S,KeyModifiers.Control);saveTimer.Stop();results.Add("PERF sample_multi_instance_save_ms="+saveTimer.Elapsed.TotalMilliseconds.ToString("F2",System.Globalization.CultureInfo.InvariantCulture));
-            Check(!m.Session.Dirty&&m.SaveFeedback.StartsWith("Saved · revision 1")&&File.Exists(m.Paths.Read(m.RevisionPath)),"Ctrl+S writes actual JSON revision without reviewer");
+            Check(!m.Session.Dirty&&m.SaveFeedback=="Saved ✓ — Output updated"&&File.Exists(m.Paths.Read(m.RevisionPath)),"Ctrl+S writes actual JSON revision without reviewer");
             Check(m.Session.Current.WorkingExport!.State=="complete"&&File.Exists(m.Paths.Read(m.Session.Current.WorkingExport.LabelPath)),"same revision has committed working YOLO TXT");
             var exported=Polygon.ReadSegmentation(File.ReadAllText(m.Paths.Read(m.Session.Current.WorkingExport.LabelPath)),[0,1]);
             Check(exported.Count==2&&exported[0].PolygonPoints.SequenceEqual(triangle),"working TXT preserves multiple instance polygon fidelity");
             Check(m.Session.Current.CorrectionRequired&&m.Session.Current.Quarantined&&m.Session.Current.ReviewStatus!="approved_for_training","manual draft preserves correction and quarantine, never auto approves");
-            Press(e,Key.S,KeyModifiers.Control);Check(m.Session.Current.AnnotationVersion==1&&m.SaveFeedback=="No changes to save","clean Ctrl+S creates no extra revision");
-            Press(e,Key.Right);Check(m.Source!.Identity==valid.Identity,"right arrow navigates to second source identity");
+            Press(e,Key.S,KeyModifiers.Control);Check(m.Session.Current.AnnotationVersion==1&&m.SaveFeedback=="Saved — Output already current","clean Ctrl+S creates no extra revision");
+            Press(e,Key.Right);while(w.busy)await Task.Delay(20);Check(m.Source!.Identity==valid.Identity,"right arrow navigates to second source identity");
             Check(m.LocalSession.LastViewedIdentity==valid.Identity&&m.LocalSession.LastSavedIdentity==failed.Identity&&m.LocalSession.LastCompletedIdentity=="","last viewed saved and completed remain distinct");
             m.MarkSamFailure("synthetic bridge failure");Check(m.Summary(valid).SamState=="sam_failed"&&m.Session!.Current.CorrectionRequired&&m.Session.Current.Instances[0].PolygonPoints.Count==3,"runtime bridge failure becomes reviewable dirty metadata without losing existing geometry");m.Undo();
-            w.JumpQueue("pending_review");Check(m.Source!.Identity==failed.Identity,"Next Pending wraps by review identity without approving");Press(e,Key.Right);
-            w.JumpQueue("sam_failed");Check(m.Source!.Identity==failed.Identity,"Next SAM Failed opens correction case");
-            Press(e,Key.Right);w.JumpQueue("needs_correction");Check(m.Source!.Identity==failed.Identity,"Next Needs Correction opens held annotation");
-            Press(e,Key.Right);w.FindControl<Button>("StartBeginning")!.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));Check(m.Source!.Identity==failed.Identity,"Start from Beginning is explicit and opens first identity");
-            Press(e,Key.Right);w.FindControl<Button>("ResumeSession")!.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));Check(m.Source!.Identity==failed.Identity,"Resume Last Session button resolves remembered identity");
+            w.JumpQueue("pending_review");while(w.busy)await Task.Delay(20);Check(m.Source!.Identity==failed.Identity,"Next Pending wraps by review identity without approving");Press(e,Key.Right);while(w.busy)await Task.Delay(20);
+            w.JumpQueue("sam_failed");while(w.busy)await Task.Delay(20);Check(m.Source!.Identity==failed.Identity,"Next SAM Failed opens correction case");
+            Press(e,Key.Right);while(w.busy)await Task.Delay(20);w.JumpQueue("needs_correction");while(w.busy)await Task.Delay(20);Check(m.Source!.Identity==failed.Identity,"Next Needs Correction opens held annotation");
+            Press(e,Key.Right);while(w.busy)await Task.Delay(20);w.FindControl<Button>("StartBeginning")!.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));while(w.busy)await Task.Delay(20);Check(m.Source!.Identity==failed.Identity,"Start from Beginning is explicit and opens first identity");
+            Press(e,Key.Right);while(w.busy)await Task.Delay(20);w.FindControl<Button>("ResumeSession")!.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));while(w.busy)await Task.Delay(20);Check(m.Source!.Identity==failed.Identity,"Resume Last Session button resolves remembered identity");
             w.FindControl<ComboBox>("ImageSort")!.SelectedItem="Image ID descending";w.FindControl<ComboBox>("ReviewFilter")!.SelectedItem="sam_failed";
             w.FindControl<Button>("RawMask")!.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));w.FindControl<Button>("Masks")!.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             Check(w.FindControl<TextBlock>("SamQuality")!.Text!.Contains("disconnected_raster")&&w.FindControl<TextBlock>("SamQuality")!.Text!.Contains("06 / 07"),"failure reason and independent family warning visible");
@@ -69,8 +69,12 @@ public partial class WorkspaceView
             m.Undo();m.Edit(r=>r.Instances[0].ClassId=0);m.Save(false);
             resumed.Edit(r=>r.Instances[0].PolygonPoints[0]=new(.3,.3));bool conflict=false;try{resumed.Save(false);}catch(RevisionConflictException){conflict=true;}
             Check(conflict&&resumed.Session.Dirty&&resumed.SaveFeedback=="Save failed","concurrent stale view reports conflict and keeps unsaved edits");
-            string block=$"datasets/working/labels/{RevisionStore.Key(m.Session.Current)}/v00000003.txt";Directory.CreateDirectory(m.Paths.Write(block));m.Edit(r=>r.Instances[0].ClassId=1);bool failedWrite=false;try{m.Save(false);}catch(IOException){failedWrite=true;}
-            Check(failedWrite&&m.Session.Dirty&&m.SaveFeedback=="Save failed"&&m.Store.LoadLatest(failed).AnnotationVersion==2,"TXT write failure keeps dirty and previous committed revision");
+            string block=$"annotations/desktop-review/{RevisionStore.Key(m.Session.Current)}/writer.lock";
+            m.Edit(r=>r.Instances[0].ClassId=1);
+            bool failedWrite=false;
+            using(var held=new FileStream(m.Paths.Write(block),FileMode.Open,FileAccess.Read,FileShare.None))
+            {try{m.Save(false);}catch(IOException){failedWrite=true;}}
+            Check(failedWrite&&m.Session.Dirty&&m.SaveFeedback=="Save failed"&&m.Store.LoadLatest(failed).AnnotationVersion==2,"writer lock failure keeps dirty and previous committed revision");
             var wrongHash=JsonData.Copy(failed);wrongHash.AdditionalMetadata!["image_sha256"]=JsonSerializer.SerializeToElement(new string('0',64));bool hashBlocked=false;try{m.ValidateSourceImage(wrongHash);}catch(IOException){hashBlocked=true;}
             Check(hashBlocked&&imageBytes.SequenceEqual(File.ReadAllBytes(m.Paths.Read(failed.Image)))&&labelBytes.SequenceEqual(File.ReadAllBytes(m.Paths.Read(failed.SourceAnnotation))),"raw bytes unchanged and wrong source checksum blocked");
             // Reordered manifest at a new immutable path, same source identities and revisions.

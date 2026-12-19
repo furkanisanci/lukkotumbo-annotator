@@ -1,4 +1,4 @@
-# LukkoTumbo Annotator V1.5.1
+# LukkoTumbo Annotator V1.5.3
 
 Private offline .NET 10 / Avalonia 12 polygon annotation editor. Preserves the V1 foundation and V1.1 saving, focus-aware keyboard navigation, undo/redo, atomic revision history and human review workflow. No datasets, model weights, runtime caches or build artifacts are distributed here.
 
@@ -44,3 +44,7 @@ V1.4 provides a self-contained Windows x64 portable EXE. Double-click `app/Lukko
 V1.5 adds eight anchored polygon resize handles, one-step resize Undo/Redo, mapping-free image folder/ZIP import, optional dropdown-based source mapping, exactly one active dataset and non-destructive Close Dataset with durable restart behavior. Complete saved pairs share `datasets/working/labeled-output/`. See [resizing](docs/ANNOTATOR_V1_5_POLYGON_RESIZE.md) and [dataset workflow / EXE](docs/ANNOTATOR_V1_5_DATASET_WORKFLOW.md). Core: 76 data-free / 78 integrated checks; new V1.5 routed UI suite: 51, including the real Farzad ZIP when available. Current Detector status and manual acceptance reports identify native Windows checks and remaining physical-user checks.
 
 V1.5.1 replaces successful navigation/closure save confirmations with automatic draft persistence through the existing atomic revision store. The top-right indicator shows Saved / Unsaved changes / Saving... / Auto-saved ✓ / Save failed, with Retry Save on failure. Failed or conflicting writes retain the active image and edits. Ctrl+S and per-image Undo/Redo remain available. See [automatic saving](docs/ANNOTATOR_V1_5_1_AUTOSAVE.md). Current integrated Core: 79; new V1.5.1 UI: 36 checks. Earlier version counts describe their historical suites.
+
+V1.5.2 synchronizes a single current image/TXT pair on manual save or navigation. See the [output and team upgrade guide](docs/ANNOTATOR_V1_5_2_OUTPUT_SYNC.md).
+
+V1.5.3 saves unchanged eligible source polygons on Ctrl+S, Save Draft or navigation. See the [save and upgrade guide](docs/ANNOTATOR_V1_5_3_SAVE_BEHAVIOR.md).

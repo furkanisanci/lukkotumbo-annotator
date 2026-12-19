@@ -44,11 +44,11 @@ public partial class WorkspaceView : UserControl
         button("Masks",()=>{editor.ShowMasks=!editor.ShowMasks;Update();});
         button("Boxes",()=>{editor.ShowBoxes=!editor.ShowBoxes;Update();});
         button("RawMask",()=>{editor.ShowRawMask=!editor.ShowRawMask;Update();});
-        button("SetClass",()=>Model.ChangeClass(Model.Classes[classes.SelectedIndex].Id));
+        button("SetClass",()=>{Model.ChangeClass(Model.Classes[classes.SelectedIndex].Id);editor.Focus();});
         classes.SelectionChanged+=(_,_)=>{if(classes.SelectedIndex>=0)Model.ActiveClass=Model.Classes[classes.SelectedIndex].Id;};
         button("RetrySave",()=>Save(false));button("Draft",()=>Save(false));button("Approve",()=>Save(true));button("Corrected",Model.Corrected);
         this.FindControl<Button>("Reject")!.Click+=async(_,_)=>await ConfirmReject();
-        button("HumanReviewed",Model.Reviewed);
+
         button("SamBox",()=>{editor.Mode="sam-box";editor.Focus();Model.Message("Draw a box around one object; result will remain pending_review");});
         this.FindControl<Button>("SamSelected")!.Click+=async(_,_)=>{
             if(Model.Session==null||Model.SelectedIndex<0){Model.Message("Select an existing source box first");return;}
@@ -82,7 +82,8 @@ public partial class WorkspaceView : UserControl
             if(TopLevel.GetTopLevel(this) is Window window){window.AddHandler(InputElement.KeyDownEvent,OnWorkspaceKey,RoutingStrategies.Tunnel,true);window.Closing+=async(_,e)=>{
                 if(allowClose)return;
                 if(busy||prompting||editor.IsInteracting){e.Cancel=true;Model.Message("Finish the active operation or polygon before closing");return;}
-                if (Model.Session?.Dirty == true)
+                if (!Model.HasSaveCandidate) Safe(Model.PersistSession);
+                if (Model.HasSaveCandidate)
                 {
                     e.Cancel = true;
                     if (await SavePendingAsync())
@@ -97,6 +98,7 @@ public partial class WorkspaceView : UserControl
             if(args.Contains("--sam-v2-ui-tests"))DispatcherTimer.RunOnce(RunSamV2Tests,TimeSpan.FromSeconds(2));
             if(args.Contains("--v12-ui-tests"))DispatcherTimer.RunOnce(RunV12Tests,TimeSpan.FromSeconds(2));
             if(args.Contains("--v13-ui-tests"))DispatcherTimer.RunOnce(RunV13Tests,TimeSpan.FromSeconds(2));
+            if(args.Contains("--v152-ui-tests"))DispatcherTimer.RunOnce(RunV152Tests,TimeSpan.FromSeconds(2));
             if(args.Contains("--v151-ui-tests"))DispatcherTimer.RunOnce(RunV151Tests,TimeSpan.FromSeconds(2));
             if(args.Contains("--v15-ui-tests"))DispatcherTimer.RunOnce(RunV15Tests,TimeSpan.FromSeconds(2));
             if(args.Contains("--v14-ui-tests"))DispatcherTimer.RunOnce(RunV14Tests,TimeSpan.FromSeconds(2));
@@ -184,7 +186,7 @@ public partial class WorkspaceView : UserControl
         if(navigate&&!restoringPreferences&&Model.Source!=null&&!visible.Contains(Model.Source)&&visible.Count>0)_ = RequestOpenAsync(visible[0],false);
     }
     void Navigate(int delta)
-    {if(editor.IsInteracting||busy||prompting){Model.Message("Finish or cancel the active tool before navigating");return;}int current=Model.Source==null?-1:visible.IndexOf(Model.Source);int i=current<0?(delta>0?0:visible.Count-1):current+delta;if(i>=0&&i<visible.Count)RequestOpen(visible[i]);}
+    {if(editor.IsInteracting||busy||prompting){Model.Message("Finish or cancel the active tool before navigating");return;}int current=Model.Source==null?-1:visible.IndexOf(Model.Source);int i=current<0?(delta>0?0:visible.Count-1):current+delta;if(i>=0&&i<visible.Count)RequestOpen(visible[i]);else _ = SavePendingAsync();}
     void RestoreSelection(){loading=true;list.SelectedIndex=Model.Source==null?-1:visible.IndexOf(Model.Source);loading=false;}
     void RequestOpen(ImageRecord target)=>_ = RequestOpenAsync(target);
     async Task RequestOpenAsync(ImageRecord target,bool focusEditor=true)
@@ -205,7 +207,7 @@ public partial class WorkspaceView : UserControl
         try
         {
             int cid=selected>=0&&selected<record.Instances.Count?record.Instances[selected].ClassId:Model.ActiveClass;
-            var proposal=await new SamJobService(Model.Paths).Propose(record,box,cid);
+            var proposal=await new SamJobService(Model.Paths, RuntimeWorkspace.BackendRoot(Model.Paths)).Propose(record,box,cid);
             if(Model.Session!=session)throw new IOException("Image changed while SAM was running");
             Model.Edit(r=>{r.AdditionalMetadata?.Remove("sam_failure");if(selected>=0&&selected<r.Instances.Count&&r.Instances[selected].PolygonPoints.Count==0){proposal.OriginalAnnotation=r.Instances[selected].OriginalAnnotation;proposal.OriginalClass=r.Instances[selected].OriginalClass;r.Instances[selected]=proposal;}else r.Instances.Add(proposal);if(proposal.RequiresCorrection){r.CorrectionRequired=true;r.CorrectionBaseline=WorkspaceViewModel.GeometryFingerprint(r);}});
             Model.Message("MobileSAM proposal added — pending_review; not approved");
@@ -218,7 +220,8 @@ public partial class WorkspaceView : UserControl
         this.FindControl<Button>("CancelImport")!.IsVisible=importCancellation!=null;
         this.FindControl<Button>("CloseDataset")!.IsEnabled=Model.HasActiveDataset&&!busy&&!prompting;
         bool editable=Model.Session!=null&&!busy&&!prompting;
-        foreach(string name in new[]{"SelectMode","NewPolygon","Fit","Draft","HumanReviewed","Corrected","Reject"})this.FindControl<Button>(name)!.IsEnabled=editable;
+        foreach(string name in new[]{"SelectMode","NewPolygon","Fit","Draft","Corrected","Reject"})this.FindControl<Button>(name)!.IsEnabled=editable;
+        this.FindControl<Button>("ConfirmNegative")!.IsEnabled=editable&&Model.Session?.Current.Instances.Count==0;
         this.FindControl<Button>("ExportWorking")!.IsEnabled=!busy&&Model.Records.Count>0;
         this.FindControl<Button>("Undo")!.IsEnabled=!busy&&editor.CanUndo;
         this.FindControl<Button>("Redo")!.IsEnabled=!busy&&editor.CanRedo;
@@ -236,7 +239,15 @@ public partial class WorkspaceView : UserControl
         ToolTip.SetTip(this.FindControl<TextBlock>("ManifestName")!,this.FindControl<TextBox>("ManifestPath")!.Text);
         var r=Model.Session?.Current;
         this.FindControl<TextBlock>("ProgressInfo")!.Text=Model.ProgressText;
-        this.FindControl<TextBlock>("SessionInfo")!.Text=$"Resume Last Session · {Model.SessionNotice}\nLast viewed: {Model.LocalSession.LastViewedIdentity.Split(':').LastOrDefault()} · last completed (approved): {(Model.LocalSession.LastCompletedIdentity==""?"none":Model.LocalSession.LastCompletedIdentity.Split(':').Last())}";
+        this.FindControl<Button>("OpenLabeled")!.IsEnabled = !busy && Model.Source != null;
+        this.FindControl<TextBlock>("WorkspacePath")!.Text = "Workspace: " + Model.Paths.Root;
+        int position = Model.Source is {} source ? Model.Records.FindIndex(r => r.Identity == source.Identity) + 1 : 0;
+        string dataset = Model.Source?.DatasetSource ?? "—";
+        this.FindControl<TextBlock>("SessionInfo")!.Text =
+            $"Dataset: {dataset}\nPosition: {position}/{Model.Records.Count} · {Model.SessionNotice}" +
+            $"\nLast viewed: {Model.LocalSession.LastViewedIdentity.Split(':').Last()}" +
+            $"\nLast saved: {Model.LocalSession.LastSavedIdentity.Split(':').Last()}" +
+            $"\nLast approved: {Model.LocalSession.LastCompletedIdentity.Split(':').Last()}";
         Model.PendingToolInteraction=editor.IsInteracting;
         if(!restoringPreferences)Model.LocalSession.SourceClass=this.FindControl<ComboBox>("SourceClassFilter")?.SelectedItem as string??"All source classes";
         if(!restoringPreferences)Model.RememberView(this.FindControl<TextBox>("Search")!.Text??"",this.FindControl<ComboBox>("ReviewFilter")!.SelectedItem as string??"All statuses",this.FindControl<ComboBox>("ImageSort")!.SelectedItem as string??"Manifest order",Model.LocalSession.Queue,editor.ShowMasks,editor.ShowBoxes,editor.ShowRawMask,editor.MaskOpacity);

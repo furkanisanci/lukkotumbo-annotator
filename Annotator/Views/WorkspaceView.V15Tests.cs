@@ -70,6 +70,23 @@ public partial class WorkspaceView
             var mapped=JsonSerializer.SerializeToElement(managed.Register(typed,"{\"73\":1}"),JsonData.Options);
             var compatible=JsonSerializer.SerializeToElement(managed.Register(typed,"{}",true),JsonData.Options);
             Check(mapped.GetProperty("manifest").GetString()==compatible.GetProperty("manifest").GetString()&&compatible.GetProperty("already_registered").GetBoolean(),"default reimport recognizes existing explicitly mapped workspace");
+            const string fixture = "datasets/imports/v154-equivalence";
+            foreach (string folder in new[] { "train/images", "train/labels" })
+                Directory.CreateDirectory(m.Paths.Write(fixture + "/folder/" + folder));
+            File.Copy(m.Paths.Read(source.Image), m.Paths.Write(fixture + "/folder/train/images/fixture.png"));
+            File.Copy(m.Paths.Read(source.SourceAnnotation), m.Paths.Write(fixture + "/folder/train/labels/fixture.txt"));
+            using (var zip = System.IO.Compression.ZipFile.Open(m.Paths.Write(fixture + "/wrapped.zip"), System.IO.Compression.ZipArchiveMode.Create))
+                foreach (string relative in new[] { "train/images/fixture.png", "train/labels/fixture.txt" })
+                    System.IO.Compression.ZipFileExtensions.CreateEntryFromFile(zip, m.Paths.Read(fixture + "/folder/" + relative), "wrapper/" + relative);
+            var folderPreview = managed.Inspect(fixture + "/folder");
+            var zipPreview = managed.Inspect(fixture + "/wrapped.zip");
+            var folderRegistration = JsonSerializer.SerializeToElement(managed.Register(folderPreview,"{\"0\":0}"), JsonData.Options);
+            var zipRegistration = JsonSerializer.SerializeToElement(managed.Register(zipPreview,"{\"0\":0}"), JsonData.Options);
+            Check(zipRegistration.GetProperty("already_registered").GetBoolean() && zipRegistration.GetProperty("manifest").GetString() ==
+                folderRegistration.GetProperty("manifest").GetString(), "ZIP with wrapper and extracted folder reuse mapped dataset identity");
+            var different = JsonSerializer.SerializeToElement(managed.Register(zipPreview,"{\"0\":1}"), JsonData.Options);
+            Check(!different.GetProperty("already_registered").GetBoolean() && different.GetProperty("manifest").GetString() !=
+                folderRegistration.GetProperty("manifest").GetString(), "incompatible class mapping gets its own registration");
             string raw=Path.Combine(RuntimeWorkspace.DetectorRoot??"", "datasets/raw/Farzadpotholedataset.zip");
             if(File.Exists(raw))
             {

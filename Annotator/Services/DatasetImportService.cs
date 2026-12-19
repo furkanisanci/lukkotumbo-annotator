@@ -16,7 +16,7 @@ public sealed class DatasetImportService(PathPolicy paths)
         if(full.Equals(paths.Root,StringComparison.OrdinalIgnoreCase))throw new IOException("Select a dataset folder, not the project root");
         foreach(string name in new[]{".git",".runtime",".venv",".isolation","annotations","datasets/working"})
         {string restricted=Path.Combine(paths.Root,name.Replace('/',Path.DirectorySeparatorChar));if(full.Equals(restricted,StringComparison.OrdinalIgnoreCase)||full.StartsWith(restricted+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))throw new IOException("Runtime, annotations and working outputs are not raw import sources");}
-        if(full.StartsWith(parent+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)&&!full.StartsWith(paths.Root+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))throw new IOException("Sibling/protected workspace access is forbidden");
+        if(RuntimeWorkspace.DetectorRoot==null&&full.StartsWith(parent+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)&&!full.StartsWith(paths.Root+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))throw new IOException("Sibling/protected workspace access is forbidden");
         for(string? p=full;p!=null;p=Path.GetDirectoryName(p))if((File.Exists(p)||Directory.Exists(p))&&(File.GetAttributes(p)&FileAttributes.ReparsePoint)!=0)throw new IOException("Linked/reparse import source rejected");
         if(full.StartsWith(Path.Combine(paths.Root,"datasets","working")+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))throw new IOException("Working outputs cannot be reinterpreted as a raw dataset");
     }

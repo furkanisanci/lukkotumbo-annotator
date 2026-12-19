@@ -54,6 +54,7 @@ public sealed class ImageRecord
     public int Width { get; set; }
     public int Height { get; set; }
     public bool Negative { get; set; }
+    public bool DesktopNegativeConfirmed { get; set; }
     public List<SegmentationInstance> Instances { get; set; } = [];
     [System.Text.Json.Serialization.JsonExtensionData]
     public Dictionary<string,JsonElement>? AdditionalMetadata { get; set; }
@@ -64,6 +65,8 @@ public sealed class DatasetManifest
 {
     public int SchemaVersion { get; set; }
     public string ClassesFile { get; set; } = "configs/annotation_classes.json";
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string,int>? ImportMapping { get; set; }
     public List<ImageRecord> Records { get; set; } = [];
 }
 
@@ -196,8 +199,9 @@ public sealed class EditSession
     {
         var before=JsonData.Copy(Current);
         try {mutation(Current);}catch{Current=before;throw;}
+        if(Current.Instances.Count>0&&Current.DesktopNegativeConfirmed){Current.DesktopNegativeConfirmed=false;Current.Negative=false;}
         if(Fingerprint(before)==Fingerprint(Current))return;
-        if(before.Instances.Count!=Current.Instances.Count||before.Instances.Zip(Current.Instances).Any(pair=>pair.First.ClassId!=pair.Second.ClassId||!pair.First.PolygonPoints.SequenceEqual(pair.Second.PolygonPoints)))
+        if(before.Negative!=Current.Negative||before.Instances.Count!=Current.Instances.Count||before.Instances.Zip(Current.Instances).Any(pair=>pair.First.ClassId!=pair.Second.ClassId||!pair.First.PolygonPoints.SequenceEqual(pair.Second.PolygonPoints)))
         {Current.DesktopHumanReviewed=false;Current.DesktopHumanReviewedAt="";}
         undo.Push(before);redo.Clear();
         if(Current.ReviewStatus=="approved_for_training")Current.ReviewStatus="pending_review";
@@ -213,76 +217,170 @@ public sealed class RevisionStore(PathPolicy paths, HashSet<int> classes)
 {
     public static string Key(ImageRecord r)=>Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(r.Identity))).ToLowerInvariant();
     public static string RelativePath(ImageRecord r)=>$"annotations/desktop-review/{Key(r)}/v{r.AnnotationVersion:D8}.json";
+    static string RevisionFolder(ImageRecord record) => $"annotations/desktop-review/{Key(record)}";
+    static bool RevisionName(string path) =>
+        System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(path), @"^v\d{8}\.json$");
+    static int Version(string path) => int.Parse(Path.GetFileNameWithoutExtension(path)[1..], CultureInfo.InvariantCulture);
+    static bool SafeDraftGeometry(SegmentationInstance instance) =>
+        instance.PolygonPoints.All(p => p is not null && double.IsFinite(p.X) && double.IsFinite(p.Y) &&
+            p.X >= 0 && p.X <= 1 && p.Y >= 0 && p.Y <= 1);
+
+    FileStream Lock(ImageRecord record)
+    {
+        string directory = paths.Write(RevisionFolder(record));
+        Directory.CreateDirectory(directory);
+        return new FileStream(paths.Write(RevisionFolder(record) + "/writer.lock"), FileMode.OpenOrCreate,
+            FileAccess.ReadWrite, FileShare.None);
+    }
+
     public ImageRecord LoadLatest(ImageRecord source)
     {
-        var dir=paths.Write("annotations/desktop-review/"+Key(source)+"/probe.json");
-        var folder=Path.GetDirectoryName(dir)!;
-        if(!Directory.Exists(folder))return JsonData.Copy(source);
-        var files=Directory.GetFiles(folder,"v*.json").Where(p=>System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(p),@"^v\d{8}\.json$")).OrderDescending().ToList();
-        if(files.Count==0)return JsonData.Copy(source);
-        foreach(var candidate in files)
+        string folder = paths.Read(RevisionFolder(source));
+        if (!Directory.Exists(folder)) return JsonData.Copy(source);
+        foreach (var candidate in Directory.EnumerateFiles(folder, "v*.json").Where(RevisionName).OrderDescending())
         {
-        ImageRecord local;
-        try {
-            local=JsonSerializer.Deserialize<ImageRecord>(File.ReadAllText(paths.Read(Path.GetRelativePath(paths.Root,candidate))),JsonData.Options)!;
-            if(local==null||local.AnnotationVersion!=int.Parse(Path.GetFileNameWithoutExtension(candidate)[1..],CultureInfo.InvariantCulture)||local.Identity!=source.Identity||local.Image!=source.Image||local.SourceAnnotation!=source.SourceAnnotation||local.OriginalAnnotation!=source.OriginalAnnotation)continue;
-            if(SessionStateStore.SourceHash(source)!=""&&SessionStateStore.SourceHash(local)!=SessionStateStore.SourceHash(source))continue;
-            if(local.Instances.Select(i=>i.InstanceId).Distinct().Count()!=local.Instances.Count||local.Instances.Any(i=>!classes.Contains(i.ClassId)||!(i.PolygonPoints.Count==0&&source.SourceFormat=="detection")&&!Polygon.Valid(i.PolygonPoints)))continue;
-            if(local.WorkingExport is {State:"complete"} export && !WorkingLabels.Verify(paths,local,export,classes))continue;
-        } catch(JsonException){continue;} catch(IOException){continue;}
-        local.Quarantined|=source.Quarantined;
-        foreach(var reason in source.QuarantineReasons)if(!local.QuarantineReasons.Contains(reason))local.QuarantineReasons.Add(reason);
-        local.UserReview=source.UserReview;local.HumanReviewStatus=source.HumanReviewStatus;local.HumanReviewedAt=source.HumanReviewedAt;
-        if(source.AdditionalMetadata?.TryGetValue("review_warnings",out var warnings)==true)
-        {(local.AdditionalMetadata??=new())["review_warnings"]=warnings.Clone();}
-        if(source.ReviewStatus=="rejected"||source.HumanReviewStatus=="rejected")
-        {local.Quarantined=true;local.ReviewStatus="rejected";}
-        // Only an explicit corrected revision with changed geometry may clear a source correction hold.
-        if(source.CorrectionRequired&&!(local.ReviewStatus is "corrected" or "approved_for_training" &&
-            JsonSerializer.Serialize(local.Instances.Select(i=>i.PolygonPoints),JsonData.Options)!=JsonSerializer.Serialize(source.Instances.Select(i=>i.PolygonPoints),JsonData.Options)))local.CorrectionRequired=true;
-        if(local.ReviewStatus=="approved_for_training"&&(local.Quarantined||local.CorrectionRequired||local.Instances.Count==0&&!local.Negative||local.Instances.Any(i=>i.RequiresCorrection||i.PolygonPoints.Count==0)))local.ReviewStatus="pending_review";
-        return local;
+            ImageRecord? local;
+            try
+            {
+                local = JsonSerializer.Deserialize<ImageRecord>(
+                    File.ReadAllText(paths.Read(Path.GetRelativePath(paths.Root, candidate))), JsonData.Options);
+            }
+            catch (JsonException) { continue; }
+            if (local == null || local.AnnotationVersion != Version(candidate)) continue;
+            if (local.DatasetSource != source.DatasetSource || local.SourceImageId != source.SourceImageId || local.Image != source.Image ||
+                local.SourceAnnotation != source.SourceAnnotation || local.OriginalAnnotation != source.OriginalAnnotation ||
+                SessionStateStore.SourceHash(source) != "" && SessionStateStore.SourceHash(local) != SessionStateStore.SourceHash(source))
+                throw new RevisionConflictException("Saved revision belongs to a different source or source bytes");
+            if (local.Instances.Select(i => i.InstanceId).Distinct().Count() != local.Instances.Count ||
+                local.Instances.Any(i => !classes.Contains(i.ClassId) || !SafeDraftGeometry(i))) continue;
+            if (local.WorkingExport is { State: "complete" } export && !WorkingLabels.ValidDescriptor(local, export, classes)) continue;
+            ApplySourceHolds(source, local);
+            return local;
         }
         return JsonData.Copy(source);
     }
-    public string Save(ImageRecord record,string reviewer,bool approve)
+
+    static void ApplySourceHolds(ImageRecord source, ImageRecord local)
     {
-        if(approve&&string.IsNullOrWhiteSpace(reviewer))throw new InvalidOperationException("Reviewer is required for approval");
-        paths.Read(record.Image);paths.Read(record.SourceAnnotation);
-        if(record.Instances.Select(o=>o.InstanceId).Distinct().Count()!=record.Instances.Count)throw new FormatException("Duplicate instance ID");
-        foreach(var o in record.Instances)
+        local.Quarantined |= source.Quarantined;
+        foreach (var reason in source.QuarantineReasons)
+            if (!local.QuarantineReasons.Contains(reason)) local.QuarantineReasons.Add(reason);
+        local.UserReview = source.UserReview;
+        local.HumanReviewStatus = source.HumanReviewStatus;
+        local.HumanReviewedAt = source.HumanReviewedAt;
+        if (source.AdditionalMetadata?.TryGetValue("review_warnings", out var warnings) == true)
+            (local.AdditionalMetadata ??= new())["review_warnings"] = warnings.Clone();
+        if (source.ReviewStatus == "rejected" || source.HumanReviewStatus == "rejected")
         {
-            if(!classes.Contains(o.ClassId))throw new FormatException("Invalid target class ID");
-            if(o.PolygonPoints.Count==0&&record.SourceFormat=="detection"&&!approve)continue;
-            if(!Polygon.Valid(o.PolygonPoints))throw new FormatException("Invalid polygon");
+            local.Quarantined = true;
+            local.ReviewStatus = "rejected";
         }
-        if(approve&&(record.Quarantined||record.CorrectionRequired||record.ReviewStatus is "rejected" or "quarantined" or "needs_correction"||record.Instances.Count==0||record.Instances.Any(i=>i.RequiresCorrection)))
+        if (source.CorrectionRequired && !(local.ReviewStatus is "corrected" or "approved_for_training" &&
+            !local.Instances.SelectMany(i => i.PolygonPoints).SequenceEqual(source.Instances.SelectMany(i => i.PolygonPoints))))
+            local.CorrectionRequired = true;
+        if (local.ReviewStatus == "approved_for_training" &&
+            (local.Quarantined || local.CorrectionRequired || local.Instances.Count == 0 ||
+             local.Instances.Any(i => i.RequiresCorrection || !Polygon.Valid(i.PolygonPoints))))
+            local.ReviewStatus = "pending_review";
+    }
+
+    public bool CanWriteOutput(ImageRecord record) => WorkingLabels.CanWrite(record, classes);
+
+    public bool NeedsReconciliation(ImageRecord record) => NeedsReconciliation(record, out _);
+
+    public bool NeedsReconciliation(ImageRecord record, out bool outputCurrent)
+    {
+        outputCurrent = false;
+        if (record.AnnotationVersion == 0 || !File.Exists(paths.Read(RelativePath(record)))) return false;
+        if (record.WorkingExport is { State: "complete" } previous)
+        {
+            var output = WorkingLabels.Describe(record, classes);
+            output.ImageSha256 = previous.ImageSha256;
+            if (output.State == "complete")
+            {
+                outputCurrent = WorkingDataset.IsCurrent(paths, record, output);
+                return !outputCurrent;
+            }
+        }
+        return WorkingDataset.NeedsWithdrawal(paths, record);
+    }
+
+    public (ImageRecord Record, WorkingLabelExport Export)? Reconcile(ImageRecord source)
+    {
+        // Unvisited records are never implicitly labeled. Avoid creating a lock directory for them.
+        if (!Directory.Exists(paths.Read(RevisionFolder(source)))) return null;
+        using var writeLock = Lock(source);
+        var record = LoadLatest(source);
+        if (record.AnnotationVersion == 0 || !File.Exists(paths.Read(RelativePath(record)))) return null;
+        var export = WorkingLabels.Describe(record, classes);
+        if (record.WorkingExport is not { State: "complete" })
+        {
+            export.State = "incomplete";
+            if (!WorkingDataset.NeedsWithdrawal(paths, record)) return null;
+        }
+        if (export.State == "complete")
+        {
+            export.ImageSha256 = record.WorkingExport!.ImageSha256;
+            if (WorkingDataset.IsCurrent(paths, record, export)) return (record, export);
+        }
+        WorkingDataset.Prepare(paths, record, export);
+        WorkingDataset.Finish(paths, record, export, classes);
+        return export.State == "complete" ? (record, export) : null;
+    }
+
+    public string Save(ImageRecord record, string reviewer, bool approve)
+    {
+        if (approve && string.IsNullOrWhiteSpace(reviewer))
+            throw new InvalidOperationException("Reviewer is required for approval");
+        paths.Read(record.Image);
+        paths.Read(record.SourceAnnotation);
+        if (record.Instances.Select(o => o.InstanceId).Distinct().Count() != record.Instances.Count)
+            throw new FormatException("Duplicate instance ID");
+        if (record.Instances.Any(o => !classes.Contains(o.ClassId) || !SafeDraftGeometry(o)))
+            throw new FormatException("Invalid target class or non-normalized polygon");
+        if (approve && (record.Quarantined || record.CorrectionRequired ||
+            record.ReviewStatus is "rejected" or "quarantined" or "needs_correction" ||
+            record.Instances.Count == 0 || record.Instances.Any(i => i.RequiresCorrection)))
             throw new InvalidOperationException("Rejected/quarantined/correction-required/empty records cannot be approved");
-        var folder=Path.GetDirectoryName(paths.Write("annotations/desktop-review/"+Key(record)+"/probe.json"))!;
-        Directory.CreateDirectory(folder);
-        // Cross-process exclusive lock plus optimistic base revision check. Never silently overwrite.
-        using var writeLock=new FileStream(paths.Write("annotations/desktop-review/"+Key(record)+"/writer.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
-        var latest=LoadLatest(record);
-        if(record.AnnotationVersion!=latest.AnnotationVersion)
-            throw new RevisionConflictException($"Revision conflict: opened {record.AnnotationVersion}, current {latest.AnnotationVersion}. Reopen this image and reconcile your edits.");
-        var snapshot=JsonData.Copy(record);snapshot.Reviewer=reviewer.Trim();snapshot.Timestamp=DateTimeOffset.UtcNow.ToString("O");
-        if(approve)snapshot.ReviewStatus="approved_for_training";
-        else if(snapshot.ReviewStatus=="approved_for_training")snapshot.ReviewStatus="pending_review";
-        var current=Directory.GetFiles(folder,"v*.json").Where(p=>System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(p),@"^v\d{8}\.json$")).Select(p=>int.Parse(Path.GetFileNameWithoutExtension(p)[1..],CultureInfo.InvariantCulture)).DefaultIfEmpty(0).Max();
-        var labels=Path.GetDirectoryName(paths.Write("datasets/working/labels/"+Key(record)+"/probe.txt"))!;
-        if(Directory.Exists(labels))current=Math.Max(current,Directory.GetFiles(labels,"v*.txt").Where(p=>System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(p),@"^v\d{8}\.txt$")).Select(p=>int.Parse(Path.GetFileNameWithoutExtension(p)[1..],CultureInfo.InvariantCulture)).DefaultIfEmpty(0).Max());
-        snapshot.AnnotationVersion=current+1;
-        // TXT first, authoritative JSON commit LAST. Orphan TXT is never a committed revision.
-        snapshot.WorkingExport=WorkingLabels.Prepare(paths,snapshot,classes);
-        if(approve&&snapshot.WorkingExport.State!="complete")throw new InvalidOperationException("Incomplete working labels cannot be approved: "+snapshot.WorkingExport.Reason);
-        var file=paths.Write("annotations/desktop-review/"+Key(record)+$"/v{snapshot.AnnotationVersion:D8}.json");
-        var temporary=paths.Write("annotations/desktop-review/"+Key(record)+"/"+Guid.NewGuid().ToString("N")+".pending");
-        // No replace/delete of any previous correct version, even on failure/race.
-        using(var stream=new FileStream(temporary,FileMode.CreateNew,FileAccess.Write,FileShare.None))
-        {JsonSerializer.Serialize(stream,snapshot,JsonData.Options);stream.Flush(true);}
-        File.Move(temporary,file,false);
-        record.AnnotationVersion=snapshot.AnnotationVersion;record.ReviewStatus=snapshot.ReviewStatus;record.Reviewer=snapshot.Reviewer;record.Timestamp=snapshot.Timestamp;
-        record.WorkingExport=snapshot.WorkingExport;
+
+        using var writeLock = Lock(record);
+        var latest = LoadLatest(record);
+        if (record.AnnotationVersion != latest.AnnotationVersion)
+            throw new RevisionConflictException($"Revision conflict: opened {record.AnnotationVersion}, current {latest.AnnotationVersion}. Reopen and reconcile your edits.");
+        var snapshot = JsonData.Copy(record);
+        if (!string.IsNullOrWhiteSpace(reviewer)) snapshot.Reviewer = reviewer.Trim();
+        snapshot.Timestamp = DateTimeOffset.UtcNow.ToString("O");
+        if (approve) snapshot.ReviewStatus = "approved_for_training";
+        else if (snapshot.ReviewStatus == "approved_for_training") snapshot.ReviewStatus = "pending_review";
+        string folder = paths.Write(RevisionFolder(record));
+        snapshot.AnnotationVersion = Directory.EnumerateFileSystemEntries(folder, "v*.json")
+            .Where(RevisionName).Select(Version).DefaultIfEmpty(0).Max() + 1;
+        var export = WorkingLabels.Describe(snapshot, classes);
+        if (approve && export.State != "complete")
+            throw new InvalidOperationException("Incomplete working labels cannot be approved: " + export.Reason);
+        WorkingDataset.Prepare(paths, snapshot, export);
+        snapshot.WorkingExport = export;
+
+        string file = paths.Write(RelativePath(snapshot));
+        string temporary = paths.Write(RevisionFolder(record) + $"/{Guid.NewGuid():N}.pending");
+        try
+        {
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                JsonSerializer.Serialize(stream, snapshot, JsonData.Options);
+                stream.Flush(true);
+            }
+            File.Move(temporary, file, false);
+        }
+        finally { File.Delete(temporary); }
+
+        // Publish the committed revision to the caller even if projection fails. Retry then reconciles it.
+        record.AnnotationVersion = snapshot.AnnotationVersion;
+        record.ReviewStatus = snapshot.ReviewStatus;
+        record.Reviewer = snapshot.Reviewer;
+        record.Timestamp = snapshot.Timestamp;
+        record.WorkingExport = export;
+        WorkingDataset.Finish(paths, record, export, classes);
         return file;
     }
 }

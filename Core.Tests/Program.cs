@@ -9,6 +9,8 @@ void Reject(Action action){try{action();}catch(Exception){return;}throw new Exce
 var root=Path.Combine(Environment.CurrentDirectory,".runtime","annotator-core-tests-"+Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(Path.Combine(root,"datasets","raw"));
 var paths=new PathPolicy(root);var classes=new HashSet<int>{0,1};
+File.WriteAllText(paths.Read("datasets/raw/image.jpg"),"synthetic immutable image");
+File.WriteAllText(paths.Read("datasets/raw/label.txt"),"original bytes");
 var triangle=new List<NPoint>{new(.1,.1),new(.8,.1),new(.5,.8)};
 ImageRecord Fixture()=>new(){DatasetSource="synthetic",SourceImageId="fixture",Image="datasets/raw/image.jpg",SourceAnnotation="datasets/raw/label.txt",OriginalAnnotation="original bytes",Width=100,Height=100,Instances=[new(){ClassId=0,PolygonPoints=triangle.ToList()}]};
 Test("segmentation round trip and multiple instances",()=>{var input="0 .1 .1 .8 .1 .5 .8\n1 .2 .2 .4 .2 .3 .4";var a=Polygon.ReadSegmentation(input,classes);Assert(a.Count==2);var b=Polygon.ReadSegmentation(Polygon.WriteSegmentation(a,classes),classes);Assert(b[0].PolygonPoints.SequenceEqual(a[0].PolygonPoints));Assert(b[1].ClassId==1);});
@@ -21,7 +23,7 @@ Test("vertex edits undo redo",()=>{var s=new EditSession(Fixture());s.Change(r=>
 Test("zoom pan inverse and cursor anchor",()=>{var v=new Viewport();v.Fit(1000,800,640,480);var p=new NPoint(.33,.72);var screen=v.ToScreen(p,640,480);v.Wheel(screen.X,screen.Y,3);var back=v.ToNormalized(screen.X,screen.Y,640,480);Assert(Math.Abs(back.X-p.X)<1e-12&&Math.Abs(back.Y-p.Y)<1e-12);v.PanX+=10;var s=v.ToScreen(p,640,480);Assert(Math.Abs(v.ToNormalized(s.X,s.Y,640,480).X-p.X)<1e-12);});
 Test("outside/traversal/source writes rejected",()=>{Reject(()=>paths.Read("../outside"));Reject(()=>paths.Read("C:/outside"));Reject(()=>paths.Read("datasets/raw/NUL"));Reject(()=>paths.Write("datasets/raw/label.txt"));});
 Test("atomic revisions reload and preserve previous",()=>{var source=Fixture();var store=new RevisionStore(paths,classes);var a=store.Save(source,"synthetic-reviewer",false);var bytes=File.ReadAllText(a);source.Instances[0].PolygonPoints[0]=new(.2,.2);var b=store.Save(source,"synthetic-reviewer",false);Assert(a!=b&&File.ReadAllText(a)==bytes);var restored=store.LoadLatest(Fixture());Assert(restored.AnnotationVersion==2&&restored.Instances[0].PolygonPoints[0]==new NPoint(.2,.2));});
-Test("failed save leaves last correct revision",()=>{var store=new RevisionStore(paths,classes);var r=store.LoadLatest(Fixture());var version=r.AnnotationVersion;r.Instances[0].PolygonPoints=[new(0,0),new(1,1),new(0,1),new(1,0)];Reject(()=>store.Save(r,"synthetic-reviewer",false));Assert(store.LoadLatest(Fixture()).AnnotationVersion==version);});
+Test("failed save leaves last correct revision",()=>{var store=new RevisionStore(paths,classes);var r=store.LoadLatest(Fixture());var version=r.AnnotationVersion;r.Instances[0].PolygonPoints=[new(-1,0),new(1,1),new(0,1),new(1,0)];Reject(()=>store.Save(r,"synthetic-reviewer",false));Assert(store.LoadLatest(Fixture()).AnnotationVersion==version);});
 Test("rejected and quarantined approval blocked",()=>{var store=new RevisionStore(paths,classes);var r=Fixture();r.ReviewStatus="rejected";Reject(()=>store.Save(r,"synthetic-reviewer",true));r.ReviewStatus="reviewed";r.Quarantined=true;Reject(()=>store.Save(r,"synthetic-reviewer",true));});
 Test("correction hold and reviewer requirements",()=>{var store=new RevisionStore(paths,classes);var r=Fixture();r.CorrectionRequired=true;Reject(()=>store.Save(r,"synthetic-reviewer",true));Reject(()=>store.Save(Fixture(),"",true));r.SourceImageId="draft-no-reviewer";store.Save(r,"",false);Assert(r.AnnotationVersion==1&&r.ReviewStatus!="approved_for_training");});
 Test("draft distinct from explicit approval",()=>{var r=Fixture();r.SourceImageId="synthetic-approval-only";var store=new RevisionStore(paths,classes);store.Save(r,"synthetic-reviewer",false);Assert(r.ReviewStatus=="pending_review");store.Save(r,"synthetic-reviewer",true);Assert(r.ReviewStatus=="approved_for_training");});
@@ -39,6 +41,9 @@ Test("real Farzad polygon source and persisted draft round trip",()=>{
         Assert(parsed.Count==source.Instances.Count);
         for(int i=0;i<parsed.Count;i++)Assert(parsed[i].PolygonPoints.SequenceEqual(source.Instances[i].PolygonPoints));
         var copy=JsonData.Copy(source);copy.DatasetSource="automated-test-only:"+copy.DatasetSource;
+        string target=paths.Read(copy.Image);
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        File.Copy(new PathPolicy(Environment.CurrentDirectory).Read(source.Image),target,false);
         var store=new RevisionStore(paths,classes);store.Save(copy,"automated-roundtrip-test (not human review)",false);
         var reload=store.LoadLatest(copy);Assert(reload.OriginalAnnotation==source.OriginalAnnotation);
         Assert(Polygon.WriteSegmentation(reload.Instances,classes)==Polygon.WriteSegmentation(source.Instances,classes));
@@ -83,4 +88,5 @@ passed+=V12CoreChecks.Run();
 passed+=V13CoreChecks.Run();
 passed+=V14CoreChecks.Run();
 passed+=V15CoreChecks.Run();
+passed+=V152CoreChecks.Run();
 Console.WriteLine($"CORE TESTS: {passed} passed. Dataset integration checks run only when supplied; persistence used isolated fixtures; no real annotation approved.");

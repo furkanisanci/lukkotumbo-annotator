@@ -1,4 +1,8 @@
-# Annotator V1.5.1 portable Windows release
+# Annotator portable Windows releases
+
+For V1.5.4 and later workspace setup, see the [V1.5.4 workspace guide](ANNOTATOR_V1_5_4_WORKSPACE.md).
+
+## Historical instructions for V1.5.1
 
 Download the ZIP and its matching .sha256 file from the private Annotator
 releases. Compare the SHA256 before extracting.
@@ -33,3 +37,5 @@ produces a versioned ZIP in `.runtime/releases/`, a separate SHA256 file, a file
 manifest for the complete app and the resolved dependency versions and hashes.
 Compare dependency metadata when rebuilding. ZIP timestamps and build paths can
 vary, so the file checksum authenticates the particular distributed ZIP.
+
+For the local V1.5.2 candidate, use the [workspace upgrade instructions](ANNOTATOR_V1_5_2_OUTPUT_SYNC.md).

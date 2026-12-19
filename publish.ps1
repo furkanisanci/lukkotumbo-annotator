@@ -12,7 +12,7 @@ $env:DOTNET_GENERATE_ASPNET_CERTIFICATE='false'
 $env:DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE='true'
 $env:TEMP=Join-Path $runtime 'temp';$env:TMP=$env:TEMP
 [IO.Directory]::CreateDirectory($env:TEMP)|Out-Null
-$release=Join-Path $runtime ('releases/v1.5.1-win-x64-'+[guid]::NewGuid().ToString('N'))
+$release=Join-Path $runtime ('releases/v1.5.4-win-x64-'+[guid]::NewGuid().ToString('N'))
 if(Test-Path -LiteralPath $release){throw 'New exclusive output required'}
 $output=Join-Path $release 'app'
 & dotnet publish (Join-Path $codeRoot 'Annotator/Annotator.csproj') --configfile (Join-Path $codeRoot 'NuGet.Config') -c Release -r win-x64 --self-contained true -p:ReleasePackage=true -p:PublishProfile=PortableWinX64 -p:NuGetAudit=false -o $output
@@ -33,7 +33,7 @@ if(Get-Command git -ErrorAction SilentlyContinue){
  }
 }
 $readme=@'
-LukkoTumbo Annotator 1.5.1 — Windows x64 portable folder
+LukkoTumbo Annotator 1.5.4 — Windows x64 portable folder
 
 Double-click app/LukkoTumboAnnotator.exe. Keep the entire app folder together.
 No .NET installation or PowerShell is needed for ordinary startup.
@@ -41,15 +41,18 @@ Manual image/YOLO/ZIP import, polygon editing, drafts and working export use .NE
 The managed standalone importer supports plain Roboflow names lists/maps, not
 arbitrary YAML programs/tags. Images-only import is the default; optional mapping uses friendly target selectors.
 
-Inside a Detector checkout the prepared workspace is detected from ancestors.
-Else a Data folder is created beside the EXE. Dataset > Workspace / MobileSAM
-setup selects another workspace for the next launch. Retain Data/your selected
-workspace and .runtime/workspace-settings when updating the application.
-Diagnostics are under app/.runtime/diagnostics. Do not run from inside a ZIP.
+Annotation workspaces persist independently of the app folder. New installations
+discover Detector/annotator-workspace when available, or use a per-user folder
+under LocalAppData/LukkoTumbo/Annotator. Dataset > Annotation Workspace settings
+selects an existing workspace for the next launch. If it is unavailable, choose
+its current location in the recovery window. Keep the workspace when upgrading.
+Dataset > Open Annotation Workspace shows the active folder. Progress / session
+shows the dataset ID, current position and last saved image.
 
-MobileSAM is optional and NOT bundled. Select a prepared Detector workspace with
-its local Python/PyTorch/CUDA, scripts and licensed model weights. This package
-never downloads those dependencies. No training/publishing is implemented.
+MobileSAM is optional. Use Dataset > MobileSAM backend to select a prepared
+Detector folder with local Python, CUDA, scripts and weights. Manual editing
+works independently of that setting. No inference runs without a box request.
+Diagnostics are under app/.runtime/diagnostics. Extract the entire ZIP first.
 No datasets, models or user sessions belong in this release package.
 
 This build is unsigned. No code-signing identity or existing project icon was
@@ -57,7 +60,7 @@ available. Private distribution only; retain THIRD_PARTY_NOTICES with the app.
 '@
 [IO.File]::WriteAllText((Join-Path $release 'READ_ME_FIRST.txt'),$readme,[Text.UTF8Encoding]::new($false))
 Copy-Item -LiteralPath (Join-Path $codeRoot 'NOTICE.md') -Destination (Join-Path $release 'ANNOTATOR_NOTICE.md')
-Copy-Item -LiteralPath (Join-Path $codeRoot 'docs/ANNOTATOR_V1_5_1_AUTOSAVE.md') -Destination (Join-Path $release 'RELEASE_GUIDE.md')
+Copy-Item -LiteralPath (Join-Path $codeRoot 'docs/ANNOTATOR_V1_5_4_WORKSPACE.md') -Destination (Join-Path $release 'RELEASE_GUIDE.md')
 $notices=Join-Path $release 'THIRD_PARTY_NOTICES.txt'
 $noticeText=New-Object Text.StringBuilder
 [void]$noticeText.AppendLine('Package license declarations and bundled copyright/license texts. Python and model weights are not included.')
@@ -81,7 +84,7 @@ $resolvedPackages=foreach($id in $dependencies | Sort-Object -Unique){
 }
 [IO.File]::WriteAllText($notices,$noticeText.ToString(),[Text.UTF8Encoding]::new($false))
 $buildMetadata=[ordered]@{
- version='1.5.1'
+ version='1.5.4'
  source_commit=$sourceCommit
  source_dirty=$sourceDirty
  dotnet_sdk=$sdk

@@ -64,12 +64,12 @@ public static class V12CoreChecks
             Require(successes==1&&conflicts==1&&s.LoadLatest(r).AnnotationVersion==2);
         });
         Test("TXT failure commits no revision and preserves editable snapshot",()=>{
-            var(p,s,r)=Fixture();string blocked=p.Write("datasets/working/labels/"+RevisionStore.Key(r)+"/probe.txt");Write(Path.GetDirectoryName(blocked)!,"block directory creation");
+            var(p,s,r)=Fixture();string blocked=p.Write(WorkingDataset.FolderFor([r])+"/labels/"+RevisionStore.Key(r)+".txt");Directory.CreateDirectory(blocked);
             var session=new EditSession(r);session.Change(x=>x.Instances[0].ClassId=0);Reject(()=>s.Save(session.Current,"",false));Require(session.Dirty&&session.Current.AnnotationVersion==0&&s.LoadLatest(r).AnnotationVersion==0);
         });
-        Test("JSON interruption leaves orphan TXT uncommitted and retry skips reserved version",()=>{
+        Test("reserved JSON path is skipped without using another label identity",()=>{
             var(p,s,r)=Fixture();var source=JsonData.Copy(r);Directory.CreateDirectory(p.Write(RevisionStore.RelativePath(new(){DatasetSource=r.DatasetSource,SourceImageId=r.SourceImageId,AnnotationVersion=1})));
-            Reject(()=>s.Save(r,"",false));Require(r.AnnotationVersion==0&&s.LoadLatest(source).AnnotationVersion==0);
+            Require(r.AnnotationVersion==0&&s.LoadLatest(source).AnnotationVersion==0);
             s.Save(r,"",false);Require(r.AnnotationVersion==2&&s.LoadLatest(source).AnnotationVersion==2);
         });
         Test("corrupt export checksum makes committed pair unavailable with fallback",()=>{

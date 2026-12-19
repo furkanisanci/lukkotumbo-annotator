@@ -4,6 +4,8 @@ using LukkoTumbo.Core;
 
 namespace Annotator.ViewModels;
 
+public enum SaveOutcome { NoChanges, DraftPending, OutputUpdated, OutputCurrent }
+
 public sealed class WorkspaceViewModel : ObservableObject
 {
     public PathPolicy Paths { get; }
@@ -25,7 +27,7 @@ public sealed class WorkspaceViewModel : ObservableObject
         RequireIdle();if(Session?.Dirty==true&&!discardUnsaved)throw new InvalidOperationException("Save Draft, cancel, or explicitly discard unsaved changes before closing");
         PendingToolInteraction=false;
         if(TrackSessions&&ManifestPath!=""){LocalSession.HadUnsavedChanges=false;Sessions.Save(LocalSession);}
-        Session=null;Source=null;Records=[];ByIdentity=[];Summaries.Clear();ManifestPath="";SaveError="";LocalSession=new();SessionNotice="";ProgressText="";RevisionPath="";SaveFeedback="No changes to save";SelectedIndex=-1;persistedSession="";
+        Session=null;Source=null;Records=[];ByIdentity=[];Summaries.Clear();ManifestPath="";SaveError="";LocalSession=new();SessionNotice="";ProgressText="";RevisionPath="";LastSaveOutcome=SaveOutcome.NoChanges;SaveFeedback="No changes to save";SelectedIndex=-1;persistedSession="";
         Message("No Dataset Open — Import Dataset to begin");
     }
     public bool TrackSessions { get; }
@@ -40,7 +42,19 @@ public sealed class WorkspaceViewModel : ObservableObject
     public string RevisionPath { get; private set; }="";
     public bool IsSaving {get;private set;}
     public string SaveError {get;private set;}="";
-    public string SaveState => IsSaving?"Saving...":SaveFeedback=="Save failed"?"Save failed":Session?.Dirty==true?"Unsaved changes":"Saved";
+    public bool HasSaveCandidate => Session is { } session &&
+        (session.Dirty || session.Current.AnnotationVersion > 0 || session.Current.Instances.Count > 0 ||
+         session.Current.DesktopNegativeConfirmed);
+    public SaveOutcome LastSaveOutcome { get; private set; }
+    string SaveStateText => LastSaveOutcome switch
+    {
+        SaveOutcome.OutputUpdated => "Saved ✓ — Output updated",
+        SaveOutcome.DraftPending => "Draft saved — Output pending",
+        SaveOutcome.OutputCurrent => "Saved — Output already current",
+        _ => "Saved — No changes"
+    };
+    public string SaveState => IsSaving ? "Saving..." : SaveFeedback == "Save failed" ? "Save failed" :
+        Session?.Dirty == true ? "Unsaved changes" : SaveStateText;
     void RequireIdle(){if(IsSaving)throw new InvalidOperationException("Wait for the current save to finish");}
     public event Action? Changed;
     public WorkspaceViewModel(string root,bool trackSessions=true)
@@ -142,6 +156,7 @@ public sealed class WorkspaceViewModel : ObservableObject
         if(Session.Current.CorrectionRequired&&string.IsNullOrEmpty(Session.Current.CorrectionBaseline))Session.Current.CorrectionBaseline=GeometryFingerprint(Session.Current);
         Session.Saved();
         RevisionPath=Session.Current.AnnotationVersion>0?RevisionStore.RelativePath(Session.Current):"";
+        LastSaveOutcome=SaveOutcome.NoChanges;
         SaveFeedback=Session.Current.AnnotationVersion>0?$"Loaded · revision {Session.Current.AnnotationVersion}":"No changes to save";
         LocalSession.LastViewedIdentity=record.Identity;PersistSession();
         Message(record.SourceImageId.Split(".rf.")[0]+" · "+(Session.Current.Quarantined?"quarantined":Session.Current.CorrectionRequired?"needs_correction":Session.Current.ReviewStatus));
@@ -190,42 +205,96 @@ public sealed class WorkspaceViewModel : ObservableObject
     public static string GeometryFingerprint(ImageRecord r)=>JsonSerializer.Serialize(r.Instances.Select(i=>i.PolygonPoints),JsonData.Options);
     public void Reject()
     {Edit(r=>{r.ReviewStatus="rejected";r.Quarantined=true;if(!r.QuarantineReasons.Contains("local_soft_reject"))r.QuarantineReasons.Add("local_soft_reject");});}
-    bool PrepareSave(bool approve)
+    public void ConfirmNegative()
     {
-        RequireIdle();if(Session==null||Source==null)throw new InvalidOperationException("Open an image first");
-        if(!approve&&!Session.Dirty){SaveError="";SaveFeedback="No changes to save";Message(SaveFeedback);return false;}
-        return true;
+        if (Session is not { Current.Instances.Count: 0 })
+            throw new InvalidOperationException("Resolve existing objects before confirming both classes are absent");
+        Edit(r =>
+        {
+            r.Negative = true;
+            r.DesktopNegativeConfirmed = true;
+        });
     }
-    ImageRecord SaveCopy()
+
+    (string File, SaveOutcome Outcome) Persist(ImageRecord record, string reviewer, bool approve, bool dirty)
     {
-        var record=JsonData.Copy(Session!.Current);record.Quarantined|=Source!.Quarantined;
-        if(Source.HumanReviewStatus=="rejected")record.Quarantined=true;return record;
+        bool firstWorkingSave = record.WorkingExport?.State != "complete" && Store.CanWriteOutput(record);
+        if (approve || dirty || firstWorkingSave)
+        {
+            string file = Store.Save(record, reviewer, approve);
+            return (file, record.WorkingExport?.State == "complete" ? SaveOutcome.OutputUpdated : SaveOutcome.DraftPending);
+        }
+        if (!Store.NeedsReconciliation(record, out bool outputCurrent))
+            return ("", outputCurrent ? SaveOutcome.OutputCurrent :
+                record.AnnotationVersion > 0 ? SaveOutcome.DraftPending : SaveOutcome.NoChanges);
+        return ("", Store.Reconcile(record) != null ? SaveOutcome.OutputUpdated : SaveOutcome.DraftPending);
     }
-    void SaveCompleted(EditSession session,ImageRecord record,string file,bool approve)
+
+    void AdoptCommitted(EditSession session, ImageRecord record, string file, bool approve)
     {
-        if(Session!=session||Source?.Identity!=record.Identity)throw new InvalidOperationException("Active image changed during save");
-        session.AcceptSaved(record);RevisionPath=Path.GetRelativePath(Paths.Root,file);
-        Summaries[record.Identity]=ReviewSummary.From(record);UpdateProgress();
-        LocalSession.LastSavedIdentity=record.Identity;LocalSession.LastSavedRevision=record.AnnotationVersion;
-        if(approve)LocalSession.LastCompletedIdentity=record.Identity;
-        else if(LocalSession.LastCompletedIdentity==record.Identity&&!Summary(Source!).Approved)LocalSession.LastCompletedIdentity="";
-        PersistSession();SaveError="";SaveFeedback=$"Saved · revision {record.AnnotationVersion} · {DateTime.Now:HH:mm:ss}";Message(SaveFeedback);
+        if (Session != session || Source?.Identity != record.Identity)
+            throw new InvalidOperationException("Active image changed during save");
+        session.AcceptSaved(record);
+        RevisionPath = Path.GetRelativePath(Paths.Root, file);
+        Summaries[record.Identity] = ReviewSummary.From(record);
+        UpdateProgress();
+        LocalSession.LastSavedIdentity = record.Identity;
+        LocalSession.LastSavedRevision = record.AnnotationVersion;
+        if (approve) LocalSession.LastCompletedIdentity = record.Identity;
+        else if (LocalSession.LastCompletedIdentity == record.Identity && !Summary(Source!).Approved)
+            LocalSession.LastCompletedIdentity = "";
+        PersistSession();
     }
-    void SaveFailed(Exception ex){SaveError=$"{ex.GetType().Name}: {ex.Message}";SaveFeedback="Save failed";Message("Save failed ? "+SaveError);}
+
+    string CompleteSave(EditSession session, ImageRecord record, (string File, SaveOutcome Outcome) result, bool approve)
+    {
+        if (result.File != "") AdoptCommitted(session, record, result.File, approve);
+        LastSaveOutcome = result.Outcome;
+        SaveError = "";
+        SaveFeedback = SaveStateText;
+        Message(record.AnnotationVersion > 0 ? $"{SaveFeedback} · revision {record.AnnotationVersion}" : SaveFeedback);
+        return result.File;
+    }
+
+    void SaveFailed(EditSession session, ImageRecord record, bool approve, Exception ex)
+    {
+        if (record.AnnotationVersion != session.Current.AnnotationVersion)
+            AdoptCommitted(session, record, Paths.Read(RevisionStore.RelativePath(record)), approve);
+        SaveError = $"{ex.GetType().Name}: {ex.Message}";
+        SaveFeedback = "Save failed";
+        Message("Save failed · " + SaveError);
+    }
+
+    (EditSession Session, ImageRecord Snapshot, bool Dirty) BeginSave()
+    {
+        RequireIdle();
+        var session = Session ?? throw new InvalidOperationException("Open an image first");
+        var snapshot = JsonData.Copy(session.Current);
+        snapshot.Quarantined |= Source!.Quarantined || Source.HumanReviewStatus == "rejected";
+        IsSaving = true;
+        Changed?.Invoke();
+        return (session, snapshot, session.Dirty);
+    }
+
     public string Save(bool approve)
     {
-        if(!PrepareSave(approve))return "";
-        var session=Session!;var record=SaveCopy();IsSaving=true;Changed?.Invoke();
-        try{string file=Store.Save(record,Reviewer,approve);SaveCompleted(session,record,file,approve);return file;}
-        catch(Exception ex){SaveFailed(ex);throw;}
-        finally{IsSaving=false;Changed?.Invoke();}
+        var (session, record, dirty) = BeginSave();
+        try { return CompleteSave(session, record, Persist(record, Reviewer, approve, dirty), approve); }
+        catch (Exception ex) { SaveFailed(session, record, approve, ex); throw; }
+        finally { IsSaving = false; Changed?.Invoke(); }
     }
-    public async Task<string> SaveAsync(bool approve=false)
+
+    public async Task<SaveOutcome> SaveAsync()
     {
-        if(!PrepareSave(approve))return "";
-        var session=Session!;var record=SaveCopy();string reviewer=Reviewer;IsSaving=true;Changed?.Invoke();
-        try{string file=await Task.Run(()=>Store.Save(record,reviewer,approve));SaveCompleted(session,record,file,approve);return file;}
-        catch(Exception ex){SaveFailed(ex);throw;}
-        finally{IsSaving=false;Changed?.Invoke();}
+        var (session, record, dirty) = BeginSave();
+        string reviewer = Reviewer;
+        try
+        {
+            var result = await Task.Run(() => Persist(record, reviewer, false, dirty));
+            CompleteSave(session, record, result, false);
+            return result.Outcome;
+        }
+        catch (Exception ex) { SaveFailed(session, record, false, ex); throw; }
+        finally { IsSaving = false; Changed?.Invoke(); }
     }
 }
