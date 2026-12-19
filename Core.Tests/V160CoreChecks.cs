@@ -69,14 +69,14 @@ public static class V160CoreChecks
             Model("bad", Json("other", ""));
             Check(ModelCatalog.Read(backend, "bad.pt").Error != "", "JSON of another file is refused");
 
-            Check(!ProtectedImages.Load(backend).Exists && ProtectedImages.Load(backend).Notice.Contains("YOK"), "missing protected list is stated");
+            Check(!ProtectedImages.Load(backend).Exists && ProtectedImages.Load(backend).Notice == "" && !ProtectedImages.Load(backend).Blocks(Image), "without a protected list everything runs and nothing is shown");
             Directory.CreateDirectory(Path.Combine(root, "configs"));
             string guard = Path.Combine(root, ProtectedImages.File);
             foreach (string text in new[] { $"[\"{Image.ToUpperInvariant()}\"]", $"{{\"images\":[{{\"sha256\":\"{Image}\"}}]}}" })
             {
                 File.WriteAllText(guard, text);
                 var guarded = ProtectedImages.Load(backend);
-                Check(guarded.Blocks(Image) && !guarded.Blocks(V8) && guarded.Count == 1, "protected image list is honoured");
+                Check(guarded.Blocks(Image) && !guarded.Blocks(V8) && guarded.Count == 1 && guarded.Notice.Contains("1 görüntü"), "protected image list is honoured");
             }
             File.WriteAllText(guard, "[\"short\"]");
             Check(ProtectedImages.Load(backend).Blocks(V8), "unreadable protected list blocks every image");

@@ -119,6 +119,6 @@ public sealed class ProtectedImages
         return result;
     }
 
-    public string Notice => Error != "" ? Error : Exists ? $"Test seti koruması: {Count} görüntü listede, bunlarda model çalışmaz."
-        : "Test seti koruması YOK: configs/protected_images.json bulunamadı.";
+    /// <summary>Empty when no list is used.</summary>
+    public string Notice => Error != "" ? Error : Exists ? $"Korunan liste: {Count} görüntü. Bunlarda model çalışmaz." : "";
 }

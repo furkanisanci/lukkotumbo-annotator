@@ -20,7 +20,6 @@ public partial class WorkspaceView
             for (int n = 0; busy && n < 400; n++) await Task.Delay(10);
             if (!Model.Paths.Root.Contains("annotator-v160-trial-", StringComparison.Ordinal)) throw new InvalidOperationException("Disposable trial workspace required");
             Directory.CreateDirectory(Model.Paths.Write(folder + "/x"));
-            confirmBatch = text => { log.Add(text.Replace("\n", " ")); return Task.FromResult(true); };
             async Task Shot(string name)
             {
                 await Task.Delay(250);

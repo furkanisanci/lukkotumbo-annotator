@@ -21,7 +21,7 @@ Sağdaki **Model önerileri** bölümünü kullanın.
 | Çukur / Kasis | Sınıf başına eşik. Başlangıç 0,15 ve 0,25. Kural: puan > eşik |
 | Demo eşiklerini kullan | Model JSON'undaki değerleri getirir, dosyayı değiştirmez |
 
-- **Bu görüntü:** yalnız açık görüntü. **Tüm veri seti:** onay sorar, arka planda çalışır, bu sırada etiketlemeye devam edebilirsiniz.
+- **Bu görüntü:** yalnız açık görüntü. **Tüm veri seti:** hemen başlar ve arka planda çalışır; bu sırada etiketlemeye devam edebilirsiniz.
 - İlk görüntü modeller yüklendiği için yavaştır.
 - **İptal** edilen veya yarım kalan iş tekrar başlatılınca, aynı model, aynı iki eşik ve aynı görüntü için biten işler atlanır.
 - Aynı sınıftan mevcut bir nesne veya kutuyla yarıdan fazla örtüşen YOLO sonucu önerilmez (IoU ≥ 0,5).
@@ -48,15 +48,16 @@ Sağdaki **Model önerileri** bölümünü kullanın.
 - Model değiştirince yalnız seçili modelin YOLO önerileri görünür. Kutu + SAM önerileri YOLO modeline bağlı değildir, hep görünür.
 - "SAM: draw box" ve "SAM: selected object" sonuçları da artık öneridir. Seçili nesnenin poligonu varsa, kabul onu değiştirir.
 
-## Test seti koruması
+## Korunan görüntüler (isteğe bağlı)
 
-Çalışma alanında `configs\protected_images.json` varsa, listedeki görüntülerde YOLO ve SAM çalışmaz. Biçim, SHA256 listesidir:
+Kendi test görüntülerinizde model çalışmasını istemiyorsanız, çalışma alanına `configs\protected_images.json` ekleyin.
+Listedeki görüntülerde YOLO ve SAM çalışmaz. Biçim, SHA256 listesidir:
 
 ```json
 ["64 karakterlik SHA256", "..."]
 ```
 
-Liste yoksa ekranda "Test seti koruması YOK" yazar. Liste bozuksa hiçbir görüntüde model çalışmaz.
+Liste yoksa program normal çalışır. Liste bozuksa bunu bildirir ve düzeltilene kadar hiçbir görüntüde model çalıştırmaz.
 
 ## Dosyalar
 

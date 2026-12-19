@@ -95,7 +95,7 @@ public partial class WorkspaceView
             Check(m.ProposalThresholds[0] == .05, "threshold stays inside 0.05 - 0.90");
             await Click("LabelThresholds");
             Check(File.ReadAllText(Path.Combine(models, "v8.json")) == before, "threshold settings never change the model JSON");
-            Check(this.FindControl<TextBlock>("ProtectionNotice")!.Text!.Contains("YOK"), "missing protected image list is shown");
+            Check(!this.FindControl<TextBlock>("ProtectionNotice")!.IsVisible, "a missing protected list shows no warning");
 
             await Click("ProposeImage");
             Check(backend.Requests.Count == 1 && backend.Requests[0].Boxes.Count == 2 && backend.Requests[0].RunYolo, "one request carries all boxes and YOLO");
@@ -171,21 +171,17 @@ public partial class WorkspaceView
             Check(rejected.AnnotationVersion > 0 && !rejected.DesktopNegativeConfirmed && rejected.WorkingExport?.State == "incomplete" && Labels().Length == 1, "rejecting every proposal does not make a negative label");
 
             int requests = backend.Requests.Count;
-            string question = "";
-            confirmBatch = text => { question = text; return Task.FromResult(false); };
-            await Click("ProposeDataset");
-            Check(backend.Requests.Count == requests && question.Contains("YOK") && question.Contains("v8.pt"), "batch asks first, states the missing protection list and can be declined");
-            confirmBatch = _ => Task.FromResult(true);
             string guard = Path.Combine(m.Paths.Root, ProtectedImages.File);
             string sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(m.Paths.Read(third.Image)))).ToLowerInvariant();
             File.WriteAllText(guard, $"[\"{sha}\"]");
             await Click("ProposeDataset");
             Check(backend.Requests.Count == requests && modelMessage.Contains("4 korunan") && Revision(third) == 0, "no model runs on protected images");
+            Check(this.FindControl<TextBlock>("ProtectionNotice")! is { IsVisible: true } notice && notice.Text!.Contains("1 görüntü"), "an existing protected list is shown");
             File.WriteAllText(guard, "[]");
             backend.Failures.Enqueue(new ModelWorkerException("crashed", "synthetic crash"));
             int loads = backend.Loads;
             await Click("ProposeDataset");
-            Check(modelMessage.Contains("1 görüntü başarısız") && modelMessage.Contains("2 görüntü zaten işlenmişti") && backend.Loads == loads + 2, "a crash costs one image, finished images are skipped");
+            Check(modelMessage.Contains("1 görüntü başarısız") && modelMessage.Contains("2 görüntü zaten işlenmişti") && backend.Loads == loads + 2 && ((Window)TopLevel.GetTopLevel(this)!).OwnedWindows.Count == 0, "batch starts without a question; a crash costs one image, finished images are skipped");
             await Click("ProposeDataset");
             Check(backend.Requests.Count == requests + 3 && modelMessage.Contains("3 görüntü zaten işlenmişti"), "only the failed image is repeated");
             await Click("ProposeDataset");

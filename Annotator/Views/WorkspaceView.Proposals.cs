@@ -15,7 +15,6 @@ public partial class WorkspaceView
     string? backendOverride;
     string? BackendFolder => backendOverride ?? RuntimeWorkspace.BackendRoot(Model.Paths);
     Func<IModelBackend>? createBackend;
-    Func<string, Task<bool>>? confirmBatch;
     CancellationTokenSource? modelCancellation;
     Task modelTask = Task.CompletedTask;
     List<DetectionModel> detectionModels = [];
@@ -45,7 +44,7 @@ public partial class WorkspaceView
         Click("DemoThresholds", () => Thresholds(Model.ProposalModel?.DemoThresholds ?? throw new InvalidOperationException("Seçili modelin JSON'unda demo eşiği yok")));
         Click("LabelThresholds", () => Thresholds(WorkspaceViewModel.LabelingThresholds));
         Click("ProposeImage", () => { if (Model.Source is {} source) modelTask = RunProposals([source]); });
-        this.FindControl<Button>("ProposeDataset")!.Click += async (_, _) => await RunDatasetProposals();
+        Click("ProposeDataset", () => { if (Model.Records.Count > 0) modelTask = RunProposals(Model.Records); });
         this.FindControl<Button>("CancelProposals")!.Click += (_, _) => modelCancellation?.Cancel();
         Click("AcceptProposal", Model.AcceptProposal);
         Click("RejectProposal", () => Model.RejectProposal(false));
@@ -77,37 +76,7 @@ public partial class WorkspaceView
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
     }
 
-    async Task RunDatasetProposals()
-    {
-        if (busy || prompting || modelCancellation != null || Model.Records.Count == 0) return;
-        var protection = ProtectedImages.Load(Model.Paths);
-        bool boxes = this.FindControl<CheckBox>("SourceBoxes")!.IsChecked == true, yolo = this.FindControl<CheckBox>("SourceYolo")!.IsChecked == true;
-        string text = $"{Model.Records.Count} görüntü işlenecek.\nKaynak: {string.Join(" ve ", new[] { boxes ? "mevcut kutular + SAM" : "", yolo ? "YOLO + SAM" : "" }.Where(s => s != ""))}" +
-            (yolo ? $"\nModel: {Model.ProposalModel?.File ?? "seçilmedi"}\nEşikler: {ThresholdText}" : "") +
-            $"\n\n{protection.Notice}\n\nÖneriler siz kabul edene kadar etiket olmaz.";
-        prompting = true;
-        Update();
-        bool confirmed;
-        try { confirmed = await (confirmBatch ?? ConfirmBatchDialog)(text); }
-        finally { prompting = false; Update(); }
-        if (confirmed) modelTask = RunProposals(Model.Records);
-        else Model.Message("Toplu öneri başlatılmadı");
-    }
-
-    async Task<bool> ConfirmBatchDialog(string text)
-    {
-        if (TopLevel.GetTopLevel(this) is not Window owner) return false;
-        var dialog = new Window { Title = "Tüm veri seti için model önerileri", Width = 560, Height = 380, WindowStartupLocation = WindowStartupLocation.CenterOwner };
-        var yes = new Button { Content = "Bu veri seti Selver'in test seti değil — Başlat" };
-        var cancel = new Button { Content = "Vazgeç" };
-        yes.Click += (_, _) => dialog.Close(true);
-        cancel.Click += (_, _) => dialog.Close(false);
-        dialog.Content = new StackPanel { Margin = new Thickness(20), Spacing = 14, Children = { new TextBlock { Text = text, TextWrapping = Avalonia.Media.TextWrapping.Wrap }, yes, cancel } };
-        return await dialog.ShowDialog<bool>(owner);
-    }
-
     static string Number(double v) => v.ToString("0.00", CultureInfo.GetCultureInfo("tr-TR"));
-    string ThresholdText => $"çukur {Number(Model.ProposalThresholds[0])}, kasis {Number(Model.ProposalThresholds[1])}";
 
     // Runs beside normal annotation work: results go to the proposal store, never into the open record.
     async Task RunProposals(IReadOnlyList<ImageRecord> sources)
@@ -117,6 +86,7 @@ public partial class WorkspaceView
         if (!boxes && !yolo) { Model.Message("En az bir öneri kaynağı seçin"); return; }
         if (yolo && Model.ProposalModel == null) { Model.Message("YOLO için bir model seçin"); return; }
         if (yolo && Model.ProposalModel!.Error != "") { Model.Message(Model.ProposalModel.Error); return; }
+        RefreshProtection();
         var cancellation = modelCancellation = new();
         modelMessage = "";
         string manifest = Model.ManifestPath;
@@ -213,6 +183,7 @@ public partial class WorkspaceView
                 (p.Protected > 0 ? $" · {p.Protected} korunan" : "") + (p.Failed > 0 ? $" · {p.Failed} başarısız" : "") + (p.Message != "" ? "\n" + p.Message : "") : "Başlatılıyor..."
             : !WorkerAvailable() ? "Model işçisi yok. Dataset → MobileSAM backend ile Detector klasörünü seçin." : modelMessage;
         this.FindControl<TextBlock>("ProtectionNotice")!.Text = protectionNotice;
+        this.FindControl<TextBlock>("ProtectionNotice")!.IsVisible = protectionNotice != "";
         this.FindControl<TextBlock>("ProposalCount")!.Text = open ? $"Bu görüntüde bekleyen öneri: {pending.Count}\nÖnerisi bekleyen görüntü: {Model.PendingImages}" : "";
         this.FindControl<TextBlock>("ProposalInfo")!.Text = selected == null ? pending.Count > 0 ? "Seçmek için öneriye tıklayın" : "" :
             $"Seçili: {selected.ClassId}: {Model.Classes[selected.ClassId].Name}\nKaynak: {SourceText(selected)}" +
@@ -241,7 +212,7 @@ public partial class WorkspaceView
         {
             string sha = await Task.Run(() => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(Model.Paths.Read(source.Image)))).ToLowerInvariant());
             var protection = ProtectedImages.Load(Model.Paths);
-            if (protection.Blocks(sha)) { Model.Message(protection.Error != "" ? protection.Error : "Bu görüntü korunan test setinde; SAM çalıştırılmadı"); return; }
+            if (protection.Blocks(sha)) { Model.Message(protection.Error != "" ? protection.Error : "Bu görüntü korunan listede; SAM çalıştırılmadı"); return; }
             var target = selected >= 0 ? record.Instances[selected] : null;
             int cid = target?.ClassId ?? Model.ActiveClass;
             var backend = new PathPolicy(RuntimeWorkspace.BackendRoot(Model.Paths)!);
