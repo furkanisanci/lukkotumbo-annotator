@@ -17,7 +17,7 @@ sealed class Program
         Arguments=args;
         AppDomain.CurrentDomain.UnhandledException+=(_,e)=>Services.RuntimeWorkspace.Log(e.ExceptionObject as Exception??new Exception("Unhandled runtime error"));
         try{Environment.CurrentDirectory=Services.RuntimeWorkspace.Initialize(args);}catch(Exception ex){Services.RuntimeWorkspace.Log(ex);Services.RuntimeWorkspace.Error=ex.Message;}
-        if(Services.RuntimeWorkspace.Error == "" && (args.Contains("--synthetic-ui-tests")||args.Contains("--synthetic-v12-ui-tests")||args.Contains("--synthetic-v13-ui-tests")||args.Contains("--synthetic-v14-ui-tests")||args.Contains("--synthetic-v15-ui-tests")||args.Contains("--synthetic-v151-ui-tests")||args.Contains("--synthetic-v152-ui-tests")||args.Contains("--demo")))
+        if(Services.RuntimeWorkspace.Error == "" && (args.Contains("--synthetic-ui-tests")||args.Contains("--synthetic-v12-ui-tests")||args.Contains("--synthetic-v13-ui-tests")||args.Contains("--synthetic-v14-ui-tests")||args.Contains("--synthetic-v15-ui-tests")||args.Contains("--synthetic-v151-ui-tests")||args.Contains("--synthetic-v152-ui-tests")||args.Contains("--synthetic-v160-ui-tests")||args.Contains("--demo")))
         {
             Environment.CurrentDirectory=Services.SyntheticWorkspace.Create(Environment.CurrentDirectory);
             if(args.Contains("--synthetic-ui-tests"))Arguments=[..args,"--v11-ui-tests"];
@@ -28,6 +28,7 @@ sealed class Program
         if(args.Contains("--synthetic-v15-ui-tests"))Arguments=[..args,"--v15-ui-tests"];
         if(args.Contains("--synthetic-v151-ui-tests"))Arguments=[..args,"--v151-ui-tests"];
         if(args.Contains("--synthetic-v152-ui-tests"))Arguments=[..args,"--v152-ui-tests"];
+        if(args.Contains("--synthetic-v160-ui-tests"))Arguments=[..args,"--v160-ui-tests"];
         BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }
     public static AppBuilder BuildAvaloniaApp()=>AppBuilder.Configure<App>().UsePlatformDetect().WithInterFont().LogToTrace();
@@ -63,7 +64,7 @@ public partial class App : Application
             {
                 desktop.MainWindow = RuntimeWorkspace.Error == "" ? new Window
                 {
-                    Title = "LukkoTumbo Annotator V1.5.4 — Offline", Width = 1366, Height = 850,
+                    Title = "LukkoTumbo Annotator V1.6.0 — Offline", Width = 1366, Height = 850,
                     MinWidth = 960, MinHeight = 600, WindowState = WindowState.Maximized,
                     Content = new WorkspaceView(Program.Arguments)
                 } : RecoveryWindow(RuntimeWorkspace.Error);

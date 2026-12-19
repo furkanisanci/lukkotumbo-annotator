@@ -26,7 +26,7 @@ public partial class WorkspaceView : UserControl
         Model=new(root??Environment.CurrentDirectory,!args.Any(a=>a.EndsWith("-tests",StringComparison.Ordinal)||a=="--ui-smoke"));
         editor=this.FindControl<AnnotationEditor>("Editor")!;editor.Workspace=Model;
         list=this.FindControl<ListBox>("ImageList")!;
-        SetupImport();
+        SetupImport();SetupProposals();RefreshProtection();
         var classes=this.FindControl<ComboBox>("ClassSelector")!;classes.ItemsSource=Model.Classes.Select(c=>$"{c.Id}: {c.Name}").ToList();classes.SelectedIndex=0;
         var manifest=this.FindControl<TextBox>("ManifestPath")!;
         string initial="datasets/staging/annotator-m21b-20261017/desktop-manifest-final.json";
@@ -55,12 +55,12 @@ public partial class WorkspaceView : UserControl
             var obj=Model.Session.Current.Instances[Model.SelectedIndex];
             double[] box=obj.BoxPrompt;
             if(obj.PolygonPoints.Count>=3){var b=Polygon.Bounds(obj.PolygonPoints);box=[b[0]*Model.Session.Current.Width,b[1]*Model.Session.Current.Height,b[2]*Model.Session.Current.Width,b[3]*Model.Session.Current.Height];}
-            await Propose(box);
+            await Propose(box,true);
         };
-        editor.BoxRequested+=async box=>await Propose(box);
+        editor.BoxRequested+=async box=>await Propose(box,false);
         this.FindControl<TextBox>("Search")!.TextChanged+=(_,_)=>RefreshList(true);
         var reviewFilter=this.FindControl<ComboBox>("ReviewFilter")!;
-        reviewFilter.ItemsSource=new[]{"All statuses","pending_review","reviewed","quarantined","needs_correction","rejected","corrected","approved_for_training","sam_failed","sam_not_processed","sam_proposed","sam_geometry_valid","sam_quality_warning","draft_saved","human_reviewed","technical_quarantine"};reviewFilter.SelectedIndex=0;
+        reviewFilter.ItemsSource=new[]{"All statuses","pending_review","reviewed","quarantined","needs_correction","rejected","corrected","approved_for_training","sam_failed","sam_not_processed","sam_proposed","sam_geometry_valid","sam_quality_warning","draft_saved","human_reviewed","technical_quarantine",PendingFilter};reviewFilter.SelectedIndex=0;
         reviewFilter.SelectionChanged+=(_,_)=>RefreshList(true);
         var sort=this.FindControl<ComboBox>("ImageSort")!;sort.ItemsSource=new[]{"Manifest order","Image ID ascending","Image ID descending"};sort.SelectedIndex=0;sort.SelectionChanged+=(_,_)=>RefreshList();
         this.FindControl<ComboBox>("SourceClassFilter")!.SelectionChanged+=(_,_)=>RefreshList(true);
@@ -79,7 +79,7 @@ public partial class WorkspaceView : UserControl
         (this.FindControl<Button>("Masks")!.Parent as Control)?.AddHandler(InputElement.KeyDownEvent,OnWorkspaceKey,RoutingStrategies.Tunnel,true);
         AttachedToVisualTree+=(_,_)=>{
             Safe(()=>{if(initial!=""&&File.Exists(Model.Paths.Read(initial)))LoadManifest(initial);});
-            if(TopLevel.GetTopLevel(this) is Window window){window.AddHandler(InputElement.KeyDownEvent,OnWorkspaceKey,RoutingStrategies.Tunnel,true);window.Closing+=async(_,e)=>{
+            if(TopLevel.GetTopLevel(this) is Window window){window.Closed+=(_,_)=>DisposeModels();window.AddHandler(InputElement.KeyDownEvent,OnWorkspaceKey,RoutingStrategies.Tunnel,true);window.Closing+=async(_,e)=>{
                 if(allowClose)return;
                 if(busy||prompting||editor.IsInteracting){e.Cancel=true;Model.Message("Finish the active operation or polygon before closing");return;}
                 if (!Model.HasSaveCandidate) Safe(Model.PersistSession);
@@ -98,6 +98,8 @@ public partial class WorkspaceView : UserControl
             if(args.Contains("--sam-v2-ui-tests"))DispatcherTimer.RunOnce(RunSamV2Tests,TimeSpan.FromSeconds(2));
             if(args.Contains("--v12-ui-tests"))DispatcherTimer.RunOnce(RunV12Tests,TimeSpan.FromSeconds(2));
             if(args.Contains("--v13-ui-tests"))DispatcherTimer.RunOnce(RunV13Tests,TimeSpan.FromSeconds(2));
+            if(args.Contains("--v160-ui-tests"))DispatcherTimer.RunOnce(RunV160Tests,TimeSpan.FromSeconds(2));
+            if(args.Contains("--v160-trial-tests"))DispatcherTimer.RunOnce(RunV160Trial,TimeSpan.FromSeconds(2));
             if(args.Contains("--v152-ui-tests"))DispatcherTimer.RunOnce(RunV152Tests,TimeSpan.FromSeconds(2));
             if(args.Contains("--v151-ui-tests"))DispatcherTimer.RunOnce(RunV151Tests,TimeSpan.FromSeconds(2));
             if(args.Contains("--v15-ui-tests"))DispatcherTimer.RunOnce(RunV15Tests,TimeSpan.FromSeconds(2));
@@ -159,6 +161,7 @@ public partial class WorkspaceView : UserControl
         if(Model.Session==null)return;
         if(editor.IsInteracting)return;
         if(ctrl)return;
+        if(OnProposalKey(e)){e.Handled=true;return;}
         switch(e.Key)
         {
             case Key.Left:Navigate(-1);e.Handled=true;break;
@@ -180,8 +183,8 @@ public partial class WorkspaceView : UserControl
         string filter=this.FindControl<TextBox>("Search")!.Text??"";
         string status=this.FindControl<ComboBox>("ReviewFilter")?.SelectedItem as string??"All statuses";
         string sourceClass=this.FindControl<ComboBox>("SourceClassFilter")?.SelectedItem as string??"All source classes";
-        visible=Sorted(Model.Records.Where(r=>r.Display.Contains(filter,StringComparison.OrdinalIgnoreCase)&&Model.Summary(r).Matches(status)&&(sourceClass=="All source classes"||r.Instances.Any(i=>i.OriginalClass==sourceClass)))).ToList();
-        loading=true;list.ItemsSource=visible.Select(r=>new ImageListRow($"{(RowStatus(r)=="quarantined"?"◇":"•")} {r.SourceImageId.Split(".rf.")[0]} · {RowStatus(r)}",r.Identity)).ToList();loading=false;
+        visible=Sorted(Model.Records.Where(r=>r.Display.Contains(filter,StringComparison.OrdinalIgnoreCase)&&(status==PendingFilter?Model.PendingCount(r)>0:Model.Summary(r).Matches(status))&&(sourceClass=="All source classes"||r.Instances.Any(i=>i.OriginalClass==sourceClass)))).ToList();
+        loading=true;list.ItemsSource=visible.Select(r=>new ImageListRow($"{(Model.PendingCount(r) is >0 and var pending?$"[{pending}] ":"")}{(RowStatus(r)=="quarantined"?"◇":"•")} {r.SourceImageId.Split(".rf.")[0]} · {RowStatus(r)}",r.Identity+(Model.PendingCount(r) is >0 and var waiting?$"\n{waiting} öneri bekliyor":""))).ToList();loading=false;
         RestoreSelection();Update();
         if(navigate&&!restoringPreferences&&Model.Source!=null&&!visible.Contains(Model.Source)&&visible.Count>0)_ = RequestOpenAsync(visible[0],false);
     }
@@ -198,23 +201,6 @@ public partial class WorkspaceView : UserControl
     }
     void Save(bool approve)
     {if(editor.IsInteracting)throw new InvalidOperationException("Finish the polygon with Enter or cancel the active tool before saving");autoSavedUntil=DateTime.MinValue;saveStatusGeneration++;Model.Reviewer=this.FindControl<TextBox>("Reviewer")!.Text??"";Model.Save(approve);RefreshList();}
-    async Task Propose(double[] box)
-    {
-        if(!RuntimeWorkspace.SamAvailable(Model.Paths)){Model.Message(RuntimeWorkspace.SamStatus(Model.Paths));return;}
-        if(busy||Model.Session==null)return;
-        busy=true;list.IsEnabled=false;var session=Model.Session;var record=session.Current;int selected=Model.SelectedIndex;
-        Model.Message("MobileSAM running locally — draft edits disabled until result");editor.IsEnabled=false;
-        try
-        {
-            int cid=selected>=0&&selected<record.Instances.Count?record.Instances[selected].ClassId:Model.ActiveClass;
-            var proposal=await new SamJobService(Model.Paths, RuntimeWorkspace.BackendRoot(Model.Paths)).Propose(record,box,cid);
-            if(Model.Session!=session)throw new IOException("Image changed while SAM was running");
-            Model.Edit(r=>{r.AdditionalMetadata?.Remove("sam_failure");if(selected>=0&&selected<r.Instances.Count&&r.Instances[selected].PolygonPoints.Count==0){proposal.OriginalAnnotation=r.Instances[selected].OriginalAnnotation;proposal.OriginalClass=r.Instances[selected].OriginalClass;r.Instances[selected]=proposal;}else r.Instances.Add(proposal);if(proposal.RequiresCorrection){r.CorrectionRequired=true;r.CorrectionBaseline=WorkspaceViewModel.GeometryFingerprint(r);}});
-            Model.Message("MobileSAM proposal added — pending_review; not approved");
-        }
-        catch(Exception e){Model.MarkSamFailure(e.Message);Model.Message("SAM failed; existing geometry preserved. Manual correction is available; Ctrl+S saves the failure draft. "+e.Message);}
-        finally{busy=false;list.IsEnabled=true;editor.IsEnabled=true;Update();}
-    }
     void Update()
     {
         this.FindControl<Button>("CancelImport")!.IsVisible=importCancellation!=null;
@@ -272,6 +258,7 @@ public partial class WorkspaceView : UserControl
         this.FindControl<TextBlock>("RevisionInfo")!.Text=$"Revision {r?.AnnotationVersion??0}\n{Model.RevisionPath}\nWorking TXT: {r?.WorkingExport?.State??"legacy / not exported"}\n{r?.WorkingExport?.LabelPath}\n{r?.WorkingExport?.Reason}";
         this.FindControl<TextBlock>("Position")!.Text=$"{(Model.Source==null?0:Model.Records.IndexOf(Model.Source)+1)} / {Model.Records.Count} · {visible.Count} visible";
         this.FindControl<TextBlock>("ToolState")!.Text=$"Tool: {editor.Mode} · {Model.SaveState} · rev {r?.AnnotationVersion??0}";
+        UpdateProposals();
         editor.InvalidateVisual();
     }
     async void RunSmoke()

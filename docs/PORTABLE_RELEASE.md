@@ -1,6 +1,7 @@
 # Annotator portable Windows releases
 
 For V1.5.4 and later workspace setup, see the [V1.5.4 workspace guide](ANNOTATOR_V1_5_4_WORKSPACE.md).
+V1.6.0 adds model proposals; see the [Turkish guide](ANNOTATOR_V1_6_0_MODEL_ONERILERI.md).
 
 ## Historical instructions for V1.5.1
 

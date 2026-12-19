@@ -48,3 +48,5 @@ V1.5.1 replaces successful navigation/closure save confirmations with automatic 
 V1.5.2 synchronizes a single current image/TXT pair on manual save or navigation. See the [output and team upgrade guide](docs/ANNOTATOR_V1_5_2_OUTPUT_SYNC.md).
 
 V1.5.3 saves unchanged eligible source polygons on Ctrl+S, Save Draft or navigation. See the [save and upgrade guide](docs/ANNOTATOR_V1_5_3_SAVE_BEHAVIOR.md).
+
+V1.6.0 adds YOLO and SAM model proposals that become labels only after a person accepts them. See the [Turkish guide](docs/ANNOTATOR_V1_6_0_MODEL_ONERILERI.md).

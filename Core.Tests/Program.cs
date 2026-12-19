@@ -89,4 +89,5 @@ passed+=V13CoreChecks.Run();
 passed+=V14CoreChecks.Run();
 passed+=V15CoreChecks.Run();
 passed+=V152CoreChecks.Run();
+passed += V160CoreChecks.Run();
 Console.WriteLine($"CORE TESTS: {passed} passed. Dataset integration checks run only when supplied; persistence used isolated fixtures; no real annotation approved.");

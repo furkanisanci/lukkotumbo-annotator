@@ -6,7 +6,7 @@ namespace Annotator.ViewModels;
 
 public enum SaveOutcome { NoChanges, DraftPending, OutputUpdated, OutputCurrent }
 
-public sealed class WorkspaceViewModel : ObservableObject
+public sealed partial class WorkspaceViewModel : ObservableObject
 {
     public PathPolicy Paths { get; }
     public List<ClassDefinition> Classes { get; }
@@ -27,7 +27,7 @@ public sealed class WorkspaceViewModel : ObservableObject
         RequireIdle();if(Session?.Dirty==true&&!discardUnsaved)throw new InvalidOperationException("Save Draft, cancel, or explicitly discard unsaved changes before closing");
         PendingToolInteraction=false;
         if(TrackSessions&&ManifestPath!=""){LocalSession.HadUnsavedChanges=false;Sessions.Save(LocalSession);}
-        Session=null;Source=null;Records=[];ByIdentity=[];Summaries.Clear();ManifestPath="";SaveError="";LocalSession=new();SessionNotice="";ProgressText="";RevisionPath="";LastSaveOutcome=SaveOutcome.NoChanges;SaveFeedback="No changes to save";SelectedIndex=-1;persistedSession="";
+        proposalRuns=[];proposalRecords=[];pendingCounts.Clear();SelectedProposalId="";Session=null;Source=null;Records=[];ByIdentity=[];Summaries.Clear();ManifestPath="";SaveError="";LocalSession=new();SessionNotice="";ProgressText="";RevisionPath="";LastSaveOutcome=SaveOutcome.NoChanges;SaveFeedback="No changes to save";SelectedIndex=-1;persistedSession="";
         Message("No Dataset Open — Import Dataset to begin");
     }
     public bool TrackSessions { get; }
@@ -96,6 +96,7 @@ public sealed class WorkspaceViewModel : ObservableObject
         if(Directory.Exists(revisionRoot))foreach(var directory in Directory.EnumerateDirectories(revisionRoot))
             if(keys.TryGetValue(Path.GetFileName(directory),out var record))Summaries[record.Identity]=ReviewSummary.From(Store.LoadLatest(record));
         UpdateProgress();
+        LoadProposals();pendingCounts.Clear();
         var fingerprint=SessionStateStore.Fingerprint(Records);
         LocalSession? restored=null;SessionNotice="";
         if(TrackSessions){restored=Sessions.Load(ManifestPath,out var warning);SessionNotice=warning;}
@@ -114,6 +115,7 @@ public sealed class WorkspaceViewModel : ObservableObject
         // Publish one prepared snapshot on the caller/UI context; no worker touches live view state.
         Records=next.Records;ByIdentity=next.ByIdentity;ManifestPath=next.ManifestPath;sourceGroupCount=next.sourceGroupCount;
         Summaries.Clear();foreach(var pair in next.Summaries)Summaries.Add(pair.Key,pair.Value);
+        proposalRuns=next.proposalRuns;proposalRecords=next.proposalRecords;pendingCounts.Clear();SelectedProposalId="";
         ProgressText=next.ProgressText;LocalSession=next.LocalSession;SessionNotice=next.SessionNotice;
         persistedSession="";Session=null;Source=null;SelectedIndex=-1;
         Message($"Loaded {Records.Count} records. No training publication; no network services.");
@@ -158,6 +160,7 @@ public sealed class WorkspaceViewModel : ObservableObject
         RevisionPath=Session.Current.AnnotationVersion>0?RevisionStore.RelativePath(Session.Current):"";
         LastSaveOutcome=SaveOutcome.NoChanges;
         SaveFeedback=Session.Current.AnnotationVersion>0?$"Loaded · revision {Session.Current.AnnotationVersion}":"No changes to save";
+        SelectFirstPending();
         LocalSession.LastViewedIdentity=record.Identity;PersistSession();
         Message(record.SourceImageId.Split(".rf.")[0]+" · "+(Session.Current.Quarantined?"quarantined":Session.Current.CorrectionRequired?"needs_correction":Session.Current.ReviewStatus));
     }
@@ -182,8 +185,8 @@ public sealed class WorkspaceViewModel : ObservableObject
             Edit(r=>r.Instances[SelectedIndex].ClassId=id);
         Changed?.Invoke();
     }
-    public void Undo(){RequireIdle();Session?.Undo();PersistSession();if(SaveFeedback=="Save failed")SaveFeedback="No changes to save";Message("Undo");}
-    public void Redo(){RequireIdle();Session?.Redo();PersistSession();if(SaveFeedback=="Save failed")SaveFeedback="No changes to save";Message("Redo");}
+    public void Undo(){RequireIdle();Session?.Undo();KeepProposalSelection();PersistSession();if(SaveFeedback=="Save failed")SaveFeedback="No changes to save";Message("Undo");}
+    public void Redo(){RequireIdle();Session?.Redo();KeepProposalSelection();PersistSession();if(SaveFeedback=="Save failed")SaveFeedback="No changes to save";Message("Redo");}
     public void DeleteSelected()
     {
         if(Session==null||SelectedIndex<0||SelectedIndex>=Session.Current.Instances.Count)return;
@@ -237,6 +240,8 @@ public sealed class WorkspaceViewModel : ObservableObject
         session.AcceptSaved(record);
         RevisionPath = Path.GetRelativePath(Paths.Root, file);
         Summaries[record.Identity] = ReviewSummary.From(record);
+        if (proposalRuns.ContainsKey(record.Identity)) proposalRecords[record.Identity] = JsonData.Copy(record);
+        pendingCounts.Remove(record.Identity);
         UpdateProgress();
         LocalSession.LastSavedIdentity = record.Identity;
         LocalSession.LastSavedRevision = record.AnnotationVersion;

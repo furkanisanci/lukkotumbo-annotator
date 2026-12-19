@@ -106,6 +106,7 @@ public sealed class PathPolicy
             !name.StartsWith("datasets/imports/",StringComparison.Ordinal) &&
             !name.StartsWith("datasets/working/",StringComparison.Ordinal) &&
             !name.StartsWith("annotations/.local-session/",StringComparison.Ordinal) &&
+            !name.StartsWith("annotations/model-proposals/",StringComparison.Ordinal) &&
             !name.StartsWith("datasets/working/labels/",StringComparison.Ordinal) &&
             !name.StartsWith(".runtime/annotator-jobs/",StringComparison.Ordinal))
             throw new IOException("Writes restricted to versioned review data and local SAM jobs");
@@ -198,7 +199,7 @@ public sealed class EditSession
     public void Change(Action<ImageRecord> mutation)
     {
         var before=JsonData.Copy(Current);
-        try {mutation(Current);}catch{Current=before;throw;}
+        try {mutation(Current);ProposalReview.MarkHumanEdits(before,Current);}catch{Current=before;throw;}
         if(Current.Instances.Count>0&&Current.DesktopNegativeConfirmed){Current.DesktopNegativeConfirmed=false;Current.Negative=false;}
         if(Fingerprint(before)==Fingerprint(Current))return;
         if(before.Negative!=Current.Negative||before.Instances.Count!=Current.Instances.Count||before.Instances.Zip(Current.Instances).Any(pair=>pair.First.ClassId!=pair.Second.ClassId||!pair.First.PolygonPoints.SequenceEqual(pair.Second.PolygonPoints)))

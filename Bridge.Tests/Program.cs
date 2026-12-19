@@ -3,6 +3,12 @@ using Annotator.Services;
 using LukkoTumbo.Core;
 
 var root=Environment.CurrentDirectory;
+if (args.Length > 1 && args[0] is ("--worker" or "--worker-parent"))
+{
+    int passed = await WorkerChecks.Run(root, args[1..], args[0] == "--worker-parent");
+    Console.WriteLine($"WORKER TESTS: {passed} passed");
+    return;
+}
 var paths=new PathPolicy(root);
 var file=paths.Read("datasets/staging/annotator-m21b-20261017/desktop-pilot-manifest-final.json");
 var manifest=JsonSerializer.Deserialize<DatasetManifest>(File.ReadAllText(file),JsonData.Options)!;

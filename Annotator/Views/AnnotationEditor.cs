@@ -20,6 +20,10 @@ public sealed class AnnotationEditor : Control
     public bool ShowMasks { get; set; }=true;
     public bool ShowBoxes { get; set; }=true;
     public double MaskOpacity { get; set; }=.30;
+    public IReadOnlyList<ModelProposal> Proposals { get; set; } = [];
+    public string SelectedProposal { get; set; } = "";
+    public bool ShowYoloPolygon { get; set; }
+    static readonly Color ProposalColor=Color.Parse("#FF6FD8");
     public bool IsInteracting => Mode=="polygon" || vertex>=0 || resizing!=null || boxStart!=null || panning;
     public double MinimumResizeWidthPixels {get;set;}=2;
     public double MinimumResizeHeightPixels {get;set;}=2;
@@ -71,10 +75,20 @@ public sealed class AnnotationEditor : Control
         }
         return Enumerable.Range(0,list.Count).Select(i=>{var o=list[i];var points=o.PolygonPoints;bool vertexHit=points.Count>=3&&HitVertex(points,screen)>=0;bool edge=points.Count>=3&&distance(points)<=6;bool inside=points.Count>=3&&Contains(points,p);bool box=points.Count==0&&o.BoxPrompt.Length==4&&p.X*CurrentImage.PixelSize.Width>=o.BoxPrompt[0]&&p.X*CurrentImage.PixelSize.Width<=o.BoxPrompt[2]&&p.Y*CurrentImage.PixelSize.Height>=o.BoxPrompt[1]&&p.Y*CurrentImage.PixelSize.Height<=o.BoxPrompt[3];return (i,rank:vertexHit?0:edge?1:inside?2:box?3:9);}).Where(x=>x.rank<9).OrderBy(x=>x.rank).ThenByDescending(x=>x.i).Select(x=>x.i).ToList();
     }
+    // Finished polygons keep priority; a proposal wins over the empty source box below it.
+    public ModelProposal? ProposalAt(Point screen)
+    {
+        if(CurrentImage==null||Workspace?.Session==null)return null;
+        var instances=Workspace.Session.Current.Instances;
+        if(HitCandidates(screen).Any(i=>instances[i].PolygonPoints.Count>=3&&instances[i].InstanceId!=SelectedTarget))return null;
+        var p=Normal(screen);double x=p.X*CurrentImage.PixelSize.Width,y=p.Y*CurrentImage.PixelSize.Height;
+        return Proposals.Where(q=>Contains(q.Points(false),p)||x>=q.Box[0]&&x<=q.Box[2]&&y>=q.Box[1]&&y<=q.Box[3]).OrderBy(q=>(q.Box[2]-q.Box[0])*(q.Box[3]-q.Box[1])).FirstOrDefault();
+    }
+    string SelectedTarget=>Proposals.FirstOrDefault(p=>p.ProposalId==SelectedProposal) is {Source:ModelProposal.ManualObject} manual?manual.TargetInstanceId:"";
     public void SelectAt(Point screen,bool cycle=false)
-    {if(Workspace==null)return;var hits=HitCandidates(screen);int index=hits.Count==0?-1:cycle?hits[(Math.Max(-1,hits.ToList().IndexOf(Workspace.SelectedIndex))+1)%hits.Count]:hits[0];Workspace.SelectedIndex=index;if(index>=0)Workspace.ActiveClass=Workspace.Session!.Current.Instances[index].ClassId;Workspace.Message(index<0?"No polygon selected":"Selected "+Workspace.Session!.Current.Instances[index].InstanceId);StateChanged?.Invoke();InvalidateVisual();}
+    {if(Workspace==null)return;if(!cycle&&ProposalAt(screen) is {} proposal){Workspace.SelectedIndex=-1;Workspace.SelectProposal(proposal.ProposalId);Workspace.Message("Öneri seçildi: A kabul, X ret, M poligon değiştir");StateChanged?.Invoke();InvalidateVisual();return;}Workspace.SelectProposal("");var hits=HitCandidates(screen);int index=hits.Count==0?-1:cycle?hits[(Math.Max(-1,hits.ToList().IndexOf(Workspace.SelectedIndex))+1)%hits.Count]:hits[0];Workspace.SelectedIndex=index;if(index>=0)Workspace.ActiveClass=Workspace.Session!.Current.Instances[index].ClassId;Workspace.Message(index<0?"No polygon selected":"Selected "+Workspace.Session!.Current.Instances[index].InstanceId);StateChanged?.Invoke();InvalidateVisual();}
     public void ClearImage()
-    {rawOverlay?.Dispose();rawOverlay=null;rawOverlayPath="";CurrentImage?.Dispose();CurrentImage=null;CancelDrawing();InvalidateVisual();}
+    {Proposals=[];SelectedProposal="";rawOverlay?.Dispose();rawOverlay=null;rawOverlayPath="";CurrentImage?.Dispose();CurrentImage=null;CancelDrawing();InvalidateVisual();}
     public void OpenImage(string file)
     {
         Bitmap next;using(var stream=File.OpenRead(file))next=WriteableBitmap.Decode(stream);
@@ -175,17 +189,48 @@ public sealed class AnnotationEditor : Control
                     {var b=obj.BoxPrompt;context.DrawRectangle(null,stroke,new Rect(b[0],b[1],b[2]-b[0],b[3]-b[1]));}
                 }
             }
+            DrawProposals(context,w,h);
             for(int i=0;i<drawing.Count;i++)
             {var p=drawing[i];context.DrawEllipse(Brushes.White,null,new Point(p.X*w,p.Y*h),3/View.Zoom,3/View.Zoom);if(i>0)context.DrawLine(new Pen(Brushes.White,1.5/View.Zoom),new Point(drawing[i-1].X*w,drawing[i-1].Y*h),new Point(p.X*w,p.Y*h));}
             if(boxStart!=null&&boxEnd!=null)
                 context.DrawRectangle(null,new Pen(Brushes.White,2/View.Zoom),new Rect(new Point(Math.Min(boxStart.X,boxEnd.X)*w,Math.Min(boxStart.Y,boxEnd.Y)*h),new Point(Math.Max(boxStart.X,boxEnd.X)*w,Math.Max(boxStart.Y,boxEnd.Y)*h)));
         }
+        DrawProposalLabels(context,w,h);
         var handles=ResizeHandles();
         if(handles.Count==8)
         {
             var pen=new Pen(new SolidColorBrush(Color.Parse("#75D3FF")),1);
             context.DrawRectangle(null,pen,new Rect(handles[ResizeHandle.NorthWest],handles[ResizeHandle.SouthEast]));
             foreach(var item in handles)context.DrawRectangle(Brushes.DarkSlateGray,pen,new Rect(item.Value.X-4,item.Value.Y-4,8,8));
+        }
+    }
+    void DrawProposals(DrawingContext context,double w,double h)
+    {
+        foreach(var proposal in Proposals)
+        {
+            bool selected=proposal.ProposalId==SelectedProposal;
+            var points=proposal.Points(selected&&ShowYoloPolygon);
+            var geometry=new StreamGeometry();using(var g=geometry.Open())
+            {g.BeginFigure(new Point(points[0].X*w,points[0].Y*h),true);foreach(var point in points.Skip(1))g.LineTo(new Point(point.X*w,point.Y*h));g.EndFigure(true);}
+            var pen=new Pen(new SolidColorBrush(ProposalColor),(selected?3:1.8)/View.Zoom){DashStyle=new DashStyle([4,3],0)};
+            context.DrawGeometry(selected?new SolidColorBrush(Color.FromArgb(50,ProposalColor.R,ProposalColor.G,ProposalColor.B)):null,pen,geometry);
+        }
+    }
+    void DrawProposalLabels(DrawingContext context,double w,double h)
+    {
+        var used=new List<Rect>();
+        foreach(var proposal in Proposals.OrderBy(p=>p.ProposalId!=SelectedProposal))
+        {
+            string score(double? v)=>v?.ToString("0.00",System.Globalization.CultureInfo.GetCultureInfo("tr-TR"))??"–";
+            string text=(proposal.ClassId==0?"çukur":"kasis")+" · "+(proposal.Source==ModelProposal.Yolo?"YOLO "+score(proposal.YoloScore)+" · SAM "+score(proposal.SamScore):"kutu · SAM "+score(proposal.SamScore));
+            var label=new FormattedText(text,System.Globalization.CultureInfo.CurrentCulture,FlowDirection.LeftToRight,Typeface.Default,11,Brushes.White);
+            var corner=View.ToScreen(new(proposal.Box[0]/w,proposal.Box[1]/h),w,h);
+            var place=new Point(Math.Clamp(corner.X,0,Math.Max(0,Bounds.Width-label.Width-6)),Math.Clamp(corner.Y-label.Height-4,0,Math.Max(0,Bounds.Height-label.Height-4)));
+            var area=new Rect(place.X,place.Y,label.Width+6,label.Height+2);
+            while(used.Any(r=>r.Intersects(area))&&area.Y>area.Height)area=area.Translate(new Vector(0,used.Where(r=>r.Intersects(area)).Min(r=>r.Y)-area.Bottom-1));
+            used.Add(area);
+            context.FillRectangle(new SolidColorBrush(Color.FromArgb((byte)(proposal.ProposalId==SelectedProposal?230:150),120,30,95)),area);
+            context.DrawText(label,new Point(area.X+3,area.Y+1));
         }
     }
     protected override void OnPointerPressed(PointerPressedEventArgs e)

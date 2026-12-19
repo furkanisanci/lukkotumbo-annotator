@@ -89,6 +89,9 @@ public partial class WorkspaceView
                 if (backend)
                 {
                     RuntimeWorkspace.ChooseBackend(folder, Model.Paths);
+                    modelBackend?.Dispose();
+                    modelBackend = null;
+                    RefreshModels();
                     information.Text = RuntimeWorkspace.SamStatus(Model.Paths);
                     Update();
                 }
@@ -159,6 +162,7 @@ public partial class WorkspaceView
     {
         if(busy||prompting){Model.Message("Wait for the operation, or Cancel import first");return;}
         if(!Model.HasActiveDataset)return;
+        await StopModelsAsync();
         if(!await SavePendingAsync())return;
         try{CompleteClose(false);}catch(Exception ex){Model.Message("Dataset remains open: "+ex.Message);}
     }
