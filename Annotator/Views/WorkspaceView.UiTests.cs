@@ -42,8 +42,8 @@ public partial class WorkspaceView
             // Deterministic affine shrink retains topology, only in this isolated test.
             var edited=points.Select(p=>new NPoint(.01+p.X*.98,.01+p.Y*.98)).ToList();
             m.Edit(r=>r.Instances[0].PolygonPoints=edited);
-            Press(w.FindControl<TextBox>("Reviewer")!,Key.S,KeyModifiers.Control);
-            Assert(!m.Session.Dirty&&m.Session.Current.AnnotationVersion==1&&m.SaveFeedback=="Saved ✓ — Output updated","Ctrl+S from reviewer TextBox saves fixture geometry without reviewer");
+            Press(w.FindControl<TextBox>("Search")!,Key.S,KeyModifiers.Control);
+            Assert(!m.Session.Dirty&&m.Session.Current.AnnotationVersion==1&&m.SaveFeedback=="Saved ✓ — Output updated","Ctrl+S from a TextBox saves fixture geometry without reviewer");
             Assert(File.Exists(Path.Combine(root,m.RevisionPath)),"visible revision path exists");
             Press(w.FindControl<TextBox>("Search")!,Key.S,KeyModifiers.Control);
             Assert(m.Session.Current.AnnotationVersion==1&&m.SaveFeedback=="Saved — Output already current","clean Ctrl+S creates no revision");
@@ -54,17 +54,17 @@ public partial class WorkspaceView
             Assert(reload.Session!.Current.Instances[0].PolygonPoints.SequenceEqual(edited),"new workspace reopens same pic-288 draft polygons");
             Assert(reload.Session.Current.HumanReviewStatus=="reviewed"&&reload.Session.Current.CorrectionRequired,"human review and correction hold retained");
             Assert(before.SequenceEqual(File.ReadAllBytes(m.Paths.Read(source.SourceAnnotation))),"original label bytes preserved");
-            Press(w.FindControl<TextBox>("Reviewer")!,Key.Right);Assert(m.Source==source,"TextBox arrows retain image");
+            Press(w.FindControl<TextBox>("Search")!,Key.Right);Assert(m.Source==source,"TextBox arrows retain image");
             Press(w.FindControl<ComboBox>("ClassSelector")!,Key.Right);Assert(m.Source==source,"ComboBox arrows retain image");
             e.Focus();Press(e,Key.Left);while(w.busy)await Task.Delay(20);Assert(m.Source==source,"first image left boundary");
             Press(e,Key.Right);while(w.busy)await Task.Delay(20);Assert(m.Source==m.Records[1]&&m.SelectedIndex==-1,"right navigation resets selection");
             Press(e,Key.Left);while(w.busy)await Task.Delay(20);Assert(m.Source==source,"left navigation");
             e.BeginPolygon();Press(e,Key.Right);Assert(m.Source==source,"drawing blocks navigation");Press(e,Key.Escape);
             m.Edit(r=>r.Instances[0].PolygonPoints=points.ToList());Assert(m.Session!.Dirty,"edited draft dirty");m.Undo();Assert(!m.Session.Dirty,"undo to saved baseline clean");m.Redo();Assert(m.Session.Dirty,"redo dirty");m.Undo();
-            m.Edit(r=>r.Instances[0].ClassId=8);Press(w.FindControl<TextBox>("Reviewer")!,Key.S,KeyModifiers.Control);
+            m.Edit(r=>r.Instances[0].ClassId=8);Press(w.FindControl<TextBox>("Search")!,Key.S,KeyModifiers.Control);
             Assert(m.Session.Dirty&&m.Status.StartsWith("Save failed")&&m.Session.Current.AnnotationVersion==1,"failed save retains dirty and previous revision");m.Undo();
-            w.FindControl<TextBox>("Search")!.Text="pic-149-";await Task.Delay(100);Press(e,Key.Right);Assert(m.Source==m.Records[1]&&w.visible.Count==1,"filtered list navigation");Press(e,Key.Right);while(w.busy)await Task.Delay(20);Assert(m.Source==m.Records[1],"last image right boundary");
-            w.FindControl<TextBox>("Search")!.Text="";await Task.Delay(100);w.FindControl<ComboBox>("ReviewFilter")!.SelectedItem="needs_correction";while(w.busy)await Task.Delay(20);Assert(w.visible.Count==1&&w.visible[0]==source,"technical review filter");
+            w.FindControl<TextBox>("Search")!.Text="pic-149-";await Task.Delay(100);while(w.busy)await Task.Delay(20);Press(e,Key.Right);while(w.busy)await Task.Delay(20);Assert(m.Source==m.Records[1]&&w.visible.Count==1,"filtered list navigation");Press(e,Key.Right);while(w.busy)await Task.Delay(20);Assert(m.Source==m.Records[1],"last image right boundary");
+            w.FindControl<TextBox>("Search")!.Text="";await Task.Delay(100);w.FindControl<ComboBox>("ReviewFilter")!.SelectedItem="needs_correction";while(w.busy)await Task.Delay(20);Assert(!w.FindControl<ComboBox>("ReviewFilter")!.IsVisible&&w.visible.Count==m.Records.Count,"hidden review filter cannot hide images");
             w.FindControl<ComboBox>("ReviewFilter")!.SelectedIndex=0;
             m.Open(source);e.OpenImage(m.Paths.Read(source.Image));e.FitImage();m.SelectedIndex=0;w.RestoreSelection();w.Update();
             var p=new NPoint(.3,.7);var screen=e.View.ToScreen(p,source.Width,source.Height);e.View.Wheel(screen.X,screen.Y,2);var round=e.View.ToNormalized(screen.X,screen.Y,source.Width,source.Height);Assert(Math.Abs(round.X-p.X)<1e-12&&Math.Abs(round.Y-p.Y)<1e-12,"editor zoom coordinates");Press(e,Key.F);
@@ -84,7 +84,7 @@ public partial class WorkspaceView
             m.Edit(r=>r.Instances[0].ClassId=1);
             string writerLockPath = $"annotations/desktop-review/{RevisionStore.Key(m.Session!.Current)}/writer.lock";
             using (var held = new FileStream(m.Paths.Write(writerLockPath), FileMode.Open, FileAccess.Read, FileShare.None))
-                Press(w.FindControl<TextBox>("Reviewer")!,Key.S,KeyModifiers.Control);
+                Press(w.FindControl<TextBox>("Search")!,Key.S,KeyModifiers.Control);
             Assert(m.Session.Dirty&&m.Status.StartsWith("Save failed")&&m.Status.Contains("IOException"),"exclusive writer I/O failure retains dirty");
             var recovered=new Annotator.ViewModels.WorkspaceViewModel(root);recovered.Load("datasets/test.json");recovered.Open(recovered.Records[0]);
             Assert(recovered.Session!.Current.AnnotationVersion==2,"I/O failure preserves prior valid pic-288 revision");

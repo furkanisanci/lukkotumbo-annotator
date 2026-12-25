@@ -77,25 +77,25 @@ public sealed partial class WorkspaceViewModel
     public void NextProposal()
     {
         var pending = CurrentPending;
-        if (pending.Count == 0) { Message("Bu görüntüde bekleyen öneri yok"); return; }
+        if (pending.Count == 0) { Message("No pending proposals in this image"); return; }
         SelectProposal(pending[(pending.FindIndex(p => p.ProposalId == SelectedProposalId) + 1) % pending.Count].ProposalId);
         SelectedIndex = -1;
         Changed?.Invoke();
     }
-    ModelProposal RequireProposal() => SelectedProposal ?? throw new InvalidOperationException("Önce bekleyen bir öneri seçin");
+    ModelProposal RequireProposal() => SelectedProposal ?? throw new InvalidOperationException("Select a pending proposal first");
 
     void RequireSameImage(ModelProposal p)
     {
         using var stream = File.OpenRead(Paths.Read(Source!.Image));
         if (Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream)).ToLowerInvariant() != p.ImageSha256)
-            throw new IOException("Öneri bu görüntü dosyasına ait değil");
+            throw new IOException("The proposal does not belong to this image file");
     }
 
     void AfterDecision(int position, string text)
     {
         var left = CurrentPending;
         SelectProposal(left.Count == 0 ? "" : left[Math.Min(Math.Max(position, 0), left.Count - 1)].ProposalId);
-        Message($"{text} · {left.Count} öneri bekliyor");
+        Message($"{text} · pending: {left.Count}");
     }
 
     public void AcceptProposal()
@@ -103,27 +103,27 @@ public sealed partial class WorkspaceViewModel
         var proposal = RequireProposal();
         RequireSameImage(proposal);
         int position = CurrentPending.FindIndex(p => p.ProposalId == proposal.ProposalId), index = -1;
-        Edit(r => index = ProposalReview.Accept(r, proposal, ShowYoloPolygon));
+        Edit(r => index = ProposalReview.Accept(r, proposal, ShowYoloPolygon, proposal.ClassId == 1 || PotholeBoxMode));
         SelectedIndex = index;
         ActiveClass = proposal.ClassId;
-        AfterDecision(position, "Öneri kabul edildi");
+        AfterDecision(position, "Proposal accepted");
     }
 
     /// <summary>One undoable step. Later proposals that now duplicate an accepted object stay out.</summary>
     public void AcceptAllProposals()
     {
         var pending = CurrentPending;
-        if (pending.Count == 0) throw new InvalidOperationException("Bu görüntüde bekleyen öneri yok");
+        if (pending.Count == 0) throw new InvalidOperationException("No pending proposals in this image");
         RequireSameImage(pending[0]);
         string chosen = ShowYoloPolygon ? SelectedProposalId : "";
         int accepted = 0;
         Edit(r =>
         {
-            while (ProposalReview.Pending(r, proposalRuns[r.Identity], ProposalModel?.Sha256 ?? "", ProposalThresholds).FirstOrDefault() is {} next)
-            { ProposalReview.Accept(r, next, next.ProposalId == chosen); accepted++; }
+            while (ProposalReview.Pending(r, proposalRuns[r.Identity], ProposalModel?.Sha256 ?? "", ProposalThresholds).FirstOrDefault(p => p.ClassId == 1 || PotholeBoxMode || p.HasSam || p.HasYolo) is {} next)
+            { ProposalReview.Accept(r, next, next.ProposalId == chosen, next.ClassId == 1 || PotholeBoxMode); accepted++; }
         });
         SelectedIndex = -1;
-        AfterDecision(0, $"{accepted} öneri kabul edildi");
+        AfterDecision(0, $"Proposals accepted: {accepted}");
     }
 
     public void RejectProposal(bool removeBox)
@@ -131,17 +131,17 @@ public sealed partial class WorkspaceViewModel
         var proposal = RequireProposal();
         int position = CurrentPending.FindIndex(p => p.ProposalId == proposal.ProposalId);
         bool hadBox = ProposalReview.SourceBox(Session!.Current, proposal) >= 0;
-        if (removeBox && !hadBox) throw new InvalidOperationException("Bu önerinin kaldırılacak boş bir kaynak kutusu yok; reddetmek için X kullanın");
+        if (removeBox && !hadBox) throw new InvalidOperationException("This proposal has no empty source box to remove; press X to reject it");
         Edit(r => ProposalReview.Reject(r, proposal, removeBox));
         SelectedIndex = -1;
-        AfterDecision(position, removeBox ? "Öneri reddedildi ve kaynak kutu kaldırıldı" : hadBox ? "Öneri reddedildi, kaynak kutu duruyor" : "Öneri reddedildi");
+        AfterDecision(position, removeBox ? "Proposal rejected and source box removed" : hadBox ? "Proposal rejected, source box kept" : "Proposal rejected");
     }
 
     public void ToggleProposalPolygon()
     {
         var proposal = RequireProposal();
-        if (!proposal.HasSam || !proposal.HasYolo) { Message("Bu öneride tek poligon var: " + (proposal.HasSam ? "SAM" : "YOLO")); return; }
+        if (!proposal.HasSam || !proposal.HasYolo) { Message("This proposal has only one polygon: " + (proposal.HasSam ? "SAM" : "YOLO")); return; }
         ShowYoloPolygon = !ShowYoloPolygon;
-        Message("Gösterilen poligon: " + (ShowYoloPolygon ? "YOLO" : "SAM"));
+        Message("Shown polygon: " + (ShowYoloPolygon ? "YOLO" : "SAM"));
     }
 }

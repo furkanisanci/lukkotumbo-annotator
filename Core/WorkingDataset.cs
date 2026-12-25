@@ -28,7 +28,7 @@ public static class WorkingDataset
             export.ImagePath, export.LabelPath, export.ImageSha256, export.Sha256, r.OriginalSplit, r.Split,
             r.Quarantined, r.CorrectionRequired, r.ReviewStatus, r.DesktopNegativeConfirmed, false);
 
-    static string Hash(string file)
+    internal static string Hash(string file)
     {
         using var stream = File.OpenRead(file);
         return Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
@@ -53,7 +53,7 @@ public static class WorkingDataset
         ReadReceipt(paths, record) == ReceiptFor(record, export, "complete") &&
         Matches(paths.Read(export.LabelPath), export.Sha256) && Matches(paths.Read(export.ImagePath), export.ImageSha256);
 
-    static void AtomicWrite(PathPolicy paths, ImageRecord record, string relative, Action<FileStream> write, bool replace, string expectedHash = "")
+    internal static void AtomicWrite(PathPolicy paths, ImageRecord record, string relative, Action<FileStream> write, bool replace, string expectedHash = "")
     {
         string destination = paths.Write(relative), temp = paths.Write(Scratch(record));
         Directory.CreateDirectory(Path.GetDirectoryName(destination)!);

@@ -76,7 +76,7 @@ public static class V160CoreChecks
             {
                 File.WriteAllText(guard, text);
                 var guarded = ProtectedImages.Load(backend);
-                Check(guarded.Blocks(Image) && !guarded.Blocks(V8) && guarded.Count == 1 && guarded.Notice.Contains("1 görüntü"), "protected image list is honoured");
+                Check(guarded.Blocks(Image) && !guarded.Blocks(V8) && guarded.Count == 1 && guarded.Notice.Contains("Protected images: 1."), "protected image list is honoured");
             }
             File.WriteAllText(guard, "[\"short\"]");
             Check(ProtectedImages.Load(backend).Blocks(V8), "unreadable protected list blocks every image");

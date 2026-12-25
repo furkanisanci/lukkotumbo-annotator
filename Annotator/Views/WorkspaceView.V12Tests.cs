@@ -39,7 +39,7 @@ public partial class WorkspaceView
             var imageBytes=File.ReadAllBytes(m.Paths.Read(failed.Image));var labelBytes=File.ReadAllBytes(m.Paths.Read(failed.SourceAnnotation));
             m.SelectedIndex=0;e.BeginPolygon();foreach(var p in triangle)e.AddVertex(p);e.ClosePolygon();
             Check(m.Session!.Current.Instances.Count==2&&m.Session.Current.Instances[0].InstanceId=="failed-source-box"&&m.Session.Current.Instances[0].PolygonPoints.SequenceEqual(triangle),"manual polygon fills selected failed bbox preserving other instance");
-            var saveTimer=System.Diagnostics.Stopwatch.StartNew();Press(w.FindControl<TextBox>("Reviewer")!,Key.S,KeyModifiers.Control);saveTimer.Stop();results.Add("PERF sample_multi_instance_save_ms="+saveTimer.Elapsed.TotalMilliseconds.ToString("F2",System.Globalization.CultureInfo.InvariantCulture));
+            var saveTimer=System.Diagnostics.Stopwatch.StartNew();Press(w.FindControl<TextBox>("Search")!,Key.S,KeyModifiers.Control);saveTimer.Stop();results.Add("PERF sample_multi_instance_save_ms="+saveTimer.Elapsed.TotalMilliseconds.ToString("F2",System.Globalization.CultureInfo.InvariantCulture));
             Check(!m.Session.Dirty&&m.SaveFeedback=="Saved ✓ — Output updated"&&File.Exists(m.Paths.Read(m.RevisionPath)),"Ctrl+S writes actual JSON revision without reviewer");
             Check(m.Session.Current.WorkingExport!.State=="complete"&&File.Exists(m.Paths.Read(m.Session.Current.WorkingExport.LabelPath)),"same revision has committed working YOLO TXT");
             var exported=Polygon.ReadSegmentation(File.ReadAllText(m.Paths.Read(m.Session.Current.WorkingExport.LabelPath)),[0,1]);
@@ -64,7 +64,7 @@ public partial class WorkspaceView
             Check(resumed.Source!.Identity==failed.Identity&&resumed.Session!.Current.AnnotationVersion==1,"restart auto resumes identity and last successful revision");
             Check(resumed.Session!.Current.Instances[0].PolygonPoints.SequenceEqual(triangle)&&!resumed.Session.Dirty,"crash discards unsaved geometry with explicit warning, saved draft restored exactly");
             Check(resumed.SessionNotice.Contains("unsaved"),"restart visibly warns previous unsaved work was not a successful revision");
-            Check(restart.FindControl<ComboBox>("ReviewFilter")!.SelectedItem as string=="sam_failed"&&restart.FindControl<ComboBox>("ImageSort")!.SelectedItem as string=="Image ID descending"&&restart.editor.ShowRawMask&&!restart.editor.ShowMasks,"restart restores queue filter sort and safe overlay preferences");
+            Check(restart.FindControl<ComboBox>("ReviewFilter")!.SelectedItem as string=="All statuses"&&restart.visible.Count==2&&restart.FindControl<ComboBox>("ImageSort")!.SelectedItem as string=="Image ID descending"&&restart.editor.ShowRawMask&&!restart.editor.ShowMasks,"restart clears the hidden filter and restores sort and safe overlay preferences");
             Check(resumed.Session.Current.Quarantined&&resumed.Session.Current.CorrectionRequired&&resumed.Session.Current.AdditionalMetadata!["review_warnings"].GetArrayLength()==1,"restart preserves review gates and scene-family warning");
             m.Undo();m.Edit(r=>r.Instances[0].ClassId=0);m.Save(false);
             resumed.Edit(r=>r.Instances[0].PolygonPoints[0]=new(.3,.3));bool conflict=false;try{resumed.Save(false);}catch(RevisionConflictException){conflict=true;}

@@ -10,7 +10,7 @@ namespace Annotator.Views;
 
 public partial class WorkspaceView
 {
-    const string PendingFilter = "Önerisi bekleyenler";
+    const string PendingFilter = "Pending proposals";
     IModelBackend? modelBackend;
     string? backendOverride;
     string? BackendFolder => backendOverride ?? RuntimeWorkspace.BackendRoot(Model.Paths);
@@ -41,7 +41,7 @@ public partial class WorkspaceView
         };
         foreach (string name in new[] { "SourceBoxes", "SourceYolo" }) this.FindControl<CheckBox>(name)!.IsCheckedChanged += (_, _) => Update();
         void Click(string name, Action action) => this.FindControl<Button>(name)!.Click += (_, _) => { Decide(action); editor.Focus(); };
-        Click("DemoThresholds", () => Thresholds(Model.ProposalModel?.DemoThresholds ?? throw new InvalidOperationException("Seçili modelin JSON'unda demo eşiği yok")));
+        Click("DemoThresholds", () => Thresholds(Model.ProposalModel?.DemoThresholds ?? throw new InvalidOperationException("The selected model JSON has no demo threshold")));
         Click("LabelThresholds", () => Thresholds(WorkspaceViewModel.LabelingThresholds));
         Click("ProposeImage", () => { if (Model.Source is {} source) modelTask = RunProposals([source]); });
         Click("ProposeDataset", () => { if (Model.Records.Count > 0) modelTask = RunProposals(Model.Records); });
@@ -76,15 +76,15 @@ public partial class WorkspaceView
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
     }
 
-    static string Number(double v) => v.ToString("0.00", CultureInfo.GetCultureInfo("tr-TR"));
+    static string Number(double v) => v.ToString("0.00", CultureInfo.InvariantCulture);
 
     // Runs beside normal annotation work: results go to the proposal store, never into the open record.
     async Task RunProposals(IReadOnlyList<ImageRecord> sources)
     {
         if (modelCancellation != null) return;
         bool boxes = this.FindControl<CheckBox>("SourceBoxes")!.IsChecked == true, yolo = this.FindControl<CheckBox>("SourceYolo")!.IsChecked == true;
-        if (!boxes && !yolo) { Model.Message("En az bir öneri kaynağı seçin"); return; }
-        if (yolo && Model.ProposalModel == null) { Model.Message("YOLO için bir model seçin"); return; }
+        if (!boxes && !yolo) { Model.Message("Select at least one proposal source"); return; }
+        if (yolo && Model.ProposalModel == null) { Model.Message("Select a model for YOLO"); return; }
         if (yolo && Model.ProposalModel!.Error != "") { Model.Message(Model.ProposalModel.Error); return; }
         RefreshProtection();
         var cancellation = modelCancellation = new();
@@ -94,15 +94,15 @@ public partial class WorkspaceView
         Update();
         try
         {
-            modelBackend ??= createBackend?.Invoke() ?? new ModelWorker(new PathPolicy(BackendFolder ?? throw new IOException("Model arka ucu seçilmedi")));
+            modelBackend ??= createBackend?.Invoke() ?? new ModelWorker(new PathPolicy(BackendFolder ?? throw new IOException("No model backend selected")));
             var result = await new ProposalRunner(Model.Paths, Model.Proposals, modelBackend).Run(sources, Model.LatestForProposals, options,
                 p => { modelProgress = p; Update(); },
                 (source, run) => { if (Model.ManifestPath == manifest) Model.AddProposals(source, run); }, cancellation.Token);
-            modelMessage = $"Bitti: {result.Proposals} öneri" + (result.Skipped > 0 ? $", {result.Skipped} görüntü zaten işlenmişti" : "") +
-                (result.Protected > 0 ? $", {result.Protected} korunan görüntü atlandı" : "") + (result.Failed > 0 ? $", {result.Failed} görüntü başarısız ({result.Message})" : "");
+            modelMessage = $"Done. Proposals: {result.Proposals}" + (result.Skipped > 0 ? $", already processed: {result.Skipped}" : "") +
+                (result.Protected > 0 ? $", protected: {result.Protected}" : "") + (result.Failed > 0 ? $", failed: {result.Failed} ({result.Message})" : "");
         }
-        catch (OperationCanceledException) { modelMessage = $"İptal edildi. Biten {modelProgress?.Done ?? 0} görüntünün önerileri saklandı."; }
-        catch (Exception ex) { modelMessage = "Durduruldu: " + ex.Message; }
+        catch (OperationCanceledException) { modelMessage = $"Cancelled. Finished images kept: {modelProgress?.Done ?? 0}"; }
+        catch (Exception ex) { modelMessage = "Stopped: " + ex.Message; }
         finally
         {
             modelCancellation = null;
@@ -147,7 +147,7 @@ public partial class WorkspaceView
 
     static string SourceText(ModelProposal p) => p.Source switch
     {
-        ModelProposal.ExistingBox => "Kutu + SAM", ModelProposal.Yolo => "YOLO + SAM", ModelProposal.ManualBox => "Elle kutu + SAM", _ => "Seçili nesne + SAM"
+        ModelProposal.ExistingBox => "Box + SAM", ModelProposal.Yolo => "YOLO + SAM", ModelProposal.ManualBox => "Manual box + SAM", _ => "Selected object + SAM"
     };
 
     void UpdateProposals()
@@ -162,13 +162,13 @@ public partial class WorkspaceView
         editor.SelectedProposal = Model.SelectedProposalId;
         editor.ShowYoloPolygon = Model.ShowYoloPolygon;
         this.FindControl<TextBlock>("ModelInfo")!.Text = model == null
-            ? detectionModels.Count == 0 ? "models\\ içinde yanında .json olan model yok" : "Bir model seçin"
-            : model.Error != "" ? model.Error : $"{model.File} · giriş {model.Imgsz}";
+            ? detectionModels.Count == 0 ? "No model with a matching .json in models\\" : "Select a model"
+            : model.Error != "" ? model.Error : $"{model.File} · input {model.Imgsz}";
         this.FindControl<ComboBox>("ModelSelector")!.IsEnabled = !running;
         foreach (string name in new[] { "SourceBoxes", "SourceYolo" }) this.FindControl<CheckBox>(name)!.IsEnabled = !running;
         foreach (string name in new[] { "PotholeThreshold", "BumpThreshold" }) this.FindControl<Slider>(name)!.IsEnabled = !running;
-        this.FindControl<TextBlock>("PotholeThresholdText")!.Text = "Çukur " + Number(Model.ProposalThresholds[0]);
-        this.FindControl<TextBlock>("BumpThresholdText")!.Text = "Kasis " + Number(Model.ProposalThresholds[1]);
+        this.FindControl<TextBlock>("PotholeThresholdText")!.Text = ModelCatalog.ClassNames[0] + " " + Number(Model.ProposalThresholds[0]);
+        this.FindControl<TextBlock>("BumpThresholdText")!.Text = ModelCatalog.ClassNames[1] + " " + Number(Model.ProposalThresholds[1]);
         this.FindControl<Button>("DemoThresholds")!.IsEnabled = !running && model?.DemoThresholds != null;
         this.FindControl<Button>("LabelThresholds")!.IsEnabled = !running;
         this.FindControl<Button>("ProposeImage")!.IsEnabled = ready && open;
@@ -179,19 +179,19 @@ public partial class WorkspaceView
         bar.Maximum = Math.Max(1, modelProgress?.Total ?? 1);
         bar.Value = modelProgress?.Done ?? 0;
         this.FindControl<TextBlock>("ProposalStatus")!.Text = running
-            ? modelProgress is { } p ? $"{p.Done} / {p.Total} görüntü · {p.Proposals} öneri" + (p.Skipped > 0 ? $" · {p.Skipped} atlandı" : "") +
-                (p.Protected > 0 ? $" · {p.Protected} korunan" : "") + (p.Failed > 0 ? $" · {p.Failed} başarısız" : "") + (p.Message != "" ? "\n" + p.Message : "") : "Başlatılıyor..."
-            : !WorkerAvailable() ? "Model işçisi yok. Dataset → MobileSAM backend ile Detector klasörünü seçin." : modelMessage;
+            ? modelProgress is { } p ? $"{p.Done} / {p.Total} images · proposals: {p.Proposals}" + (p.Skipped > 0 ? $" · skipped: {p.Skipped}" : "") +
+                (p.Protected > 0 ? $" · protected: {p.Protected}" : "") + (p.Failed > 0 ? $" · failed: {p.Failed}" : "") + (p.Message != "" ? "\n" + p.Message : "") : "Starting..."
+            : !WorkerAvailable() ? "No model worker. Select the Detector folder with Dataset → MobileSAM backend." : modelMessage;
         this.FindControl<TextBlock>("ProtectionNotice")!.Text = protectionNotice;
         this.FindControl<TextBlock>("ProtectionNotice")!.IsVisible = protectionNotice != "";
-        this.FindControl<TextBlock>("ProposalCount")!.Text = open ? $"Bu görüntüde bekleyen öneri: {pending.Count}\nÖnerisi bekleyen görüntü: {Model.PendingImages}" : "";
-        this.FindControl<TextBlock>("ProposalInfo")!.Text = selected == null ? pending.Count > 0 ? "Seçmek için öneriye tıklayın" : "" :
-            $"Seçili: {selected.ClassId}: {Model.Classes[selected.ClassId].Name}\nKaynak: {SourceText(selected)}" +
-            (selected.YoloScore is {} y ? $"\nYOLO puanı {Number(y)} (eşik {Number(selected.Threshold ?? 0)})" : "") + (selected.SamScore is {} s ? $"\nSAM puanı {Number(s)}" : "") +
-            $"\nPoligon: {(Model.ShowYoloPolygon || !selected.HasSam ? "YOLO" : "SAM")}" +
-            (selected.Source == ModelProposal.ManualObject && ProposalReview.SourceBox(Model.Session!.Current, selected) < 0 ? "\nKabul edilirse seçtiğiniz nesnenin poligonu değişir." : "");
+        this.FindControl<TextBlock>("ProposalCount")!.Text = open ? $"Pending in this image: {pending.Count}\nImages with pending proposals: {Model.PendingImages}" : "";
+        this.FindControl<TextBlock>("ProposalInfo")!.Text = selected == null ? pending.Count > 0 ? "Click a proposal to select it" : "" :
+            $"Selected: {selected.ClassId}: {Model.Classes[selected.ClassId].Name}\nSource: {SourceText(selected)}" +
+            (selected.YoloScore is {} y ? $"\nYOLO score {Number(y)} (threshold {Number(selected.Threshold ?? 0)})" : "") + (selected.SamScore is {} s ? $"\nSAM score {Number(s)}" : "") +
+            (selected.ClassId == 1 || Model.PotholeBoxMode ? "\nGeometry: Box" : $"\nPolygon: {(Model.ShowYoloPolygon || !selected.HasSam ? "YOLO" : "SAM")}") +
+            (selected.Source == ModelProposal.ManualObject && ProposalReview.SourceBox(Model.Session!.Current, selected) < 0 ? "\nAccepting replaces the polygon of the selected object." : "");
         foreach (string name in new[] { "AcceptProposal", "RejectProposal" }) this.FindControl<Button>(name)!.IsEnabled = editable && selected != null;
-        this.FindControl<Button>("SwapPolygon")!.IsEnabled = editable && selected is { HasSam: true, HasYolo: true };
+        this.FindControl<Button>("SwapPolygon")!.IsEnabled = editable && !Model.PotholeBoxMode && selected is { ClassId: 0, HasSam: true, HasYolo: true };
         this.FindControl<Button>("RejectBox")!.IsEnabled = editable && selected != null && ProposalReview.SourceBox(Model.Session!.Current, selected) >= 0;
         foreach (string name in new[] { "AcceptAll", "NextProposal" }) this.FindControl<Button>(name)!.IsEnabled = editable && pending.Count > 0;
     }
@@ -207,18 +207,18 @@ public partial class WorkspaceView
         busy = true; list.IsEnabled = false; editor.IsEnabled = false;
         var session = Model.Session; var source = Model.Source; var record = JsonData.Copy(session.Current);
         int selected = selectedObject ? Model.SelectedIndex : -1;
-        Model.Message("MobileSAM bu bilgisayarda çalışıyor; sonuç gelene kadar düzenleme kapalı");
+        Model.Message("MobileSAM is running on this computer; editing is disabled until it finishes");
         try
         {
             string sha = await Task.Run(() => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(Model.Paths.Read(source.Image)))).ToLowerInvariant());
             var protection = ProtectedImages.Load(Model.Paths);
-            if (protection.Blocks(sha)) { Model.Message(protection.Error != "" ? protection.Error : "Bu görüntü korunan listede; SAM çalıştırılmadı"); return; }
+            if (protection.Blocks(sha)) { Model.Message(protection.Error != "" ? protection.Error : "This image is on the protected list; SAM was not run"); return; }
             var target = selected >= 0 ? record.Instances[selected] : null;
             int cid = target?.ClassId ?? Model.ActiveClass;
             var backend = new PathPolicy(RuntimeWorkspace.BackendRoot(Model.Paths)!);
             var result = await new SamJobService(Model.Paths, backend.Root).Propose(record, box, cid);
             if (Model.Session != session) throw new IOException("Image changed while SAM was running");
-            if (!Polygon.Valid(result.PolygonPoints)) throw new InvalidDataException("SAM bu kutu için poligon üretmedi");
+            if (!Polygon.Valid(result.PolygonPoints)) throw new InvalidDataException("SAM produced no polygon for this box");
             string samSha = await Task.Run(() => { using var s = File.OpenRead(backend.Read("models/mobile_sam.pt")); return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(s)).ToLowerInvariant(); });
             var metrics = result.AdditionalMetadata!["geometry_metrics"];
             var proposal = new ModelProposal
@@ -234,7 +234,7 @@ public partial class WorkspaceView
             if (record.AdditionalMetadata?.ContainsKey("sam_failure") == true) Model.Edit(r => r.AdditionalMetadata?.Remove("sam_failure"));
             Model.AddProposals(source, run);
             Model.SelectProposal(proposal.ProposalId);
-            Model.Message("SAM önerisi hazır: A kabul, X ret. Kabul edilene kadar etiket değildir.");
+            Model.Message("SAM proposal ready: A accept, X reject. It is not a label until accepted.");
         }
         catch (Exception e) { Model.MarkSamFailure(e.Message); Model.Message("SAM failed; existing geometry preserved. Manual correction is available; Ctrl+S saves the failure draft. " + e.Message); }
         finally { busy = false; list.IsEnabled = true; editor.IsEnabled = true; Update(); editor.Focus(); }

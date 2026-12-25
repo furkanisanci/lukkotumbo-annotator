@@ -39,7 +39,7 @@ public partial class WorkspaceView
             Check(m.Session!.Current.Instances[0].PolygonPoints.SequenceEqual(geometry),"sidebar autosave survives reopen");
             Edit();this.FindControl<TextBox>("Search")!.Text="pic-149";await Settled();Check(m.Source==m.Records[1],"search changing the displayed image automatically saves");
             this.FindControl<TextBox>("Search")!.Text="";await RequestOpenAsync(m.Records[0]);Edit();this.FindControl<ComboBox>("ReviewFilter")!.SelectedItem="rejected";await Settled();
-            Check(m.Source==m.Records[1],"review-filter image change automatically saves");this.FindControl<ComboBox>("ReviewFilter")!.SelectedIndex=0;await Settled();
+            Check(m.Source==m.Records[0]&&visible.Count==m.Records.Count,"hidden review filter does not change the image");this.FindControl<ComboBox>("ReviewFilter")!.SelectedIndex=0;await Settled();
             await RequestOpenAsync(m.Records[0]);Edit();JumpQueue("quarantined");await Settled();Check(m.Source!=m.Records[0],"queue jump automatically saves");
             await RequestOpenAsync(m.Records[0]);Edit();var edited=m.Session!.Current.Instances[0].PolygonPoints.ToList();Press(Key.Z,KeyModifiers.Control);Press(Key.Y,KeyModifiers.Control);
             Check(m.Session.Current.Instances[0].PolygonPoints.SequenceEqual(edited),"Ctrl Z and Ctrl Y retain edit history before navigation");

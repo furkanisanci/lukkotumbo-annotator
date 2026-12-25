@@ -29,6 +29,13 @@ sealed class Program
         if(args.Contains("--synthetic-v151-ui-tests"))Arguments=[..args,"--v151-ui-tests"];
         if(args.Contains("--synthetic-v152-ui-tests"))Arguments=[..args,"--v152-ui-tests"];
         if(args.Contains("--synthetic-v160-ui-tests"))Arguments=[..args,"--v160-ui-tests"];
+        if (args.Contains("--verify-dual-save") || args.Contains("--verify-dual-resume"))
+        {
+            string fixture = Environment.CurrentDirectory;
+            if (!Path.GetFullPath(fixture).Split(Path.DirectorySeparatorChar).Any(p=>p.StartsWith("dual-ui-",StringComparison.Ordinal)))
+                throw new IOException("Dual verification requires an isolated dual-ui- workspace");
+            if (args.Contains("--verify-dual-save")) Environment.CurrentDirectory=Services.SyntheticWorkspace.Create(fixture);
+        }
         BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }
     public static AppBuilder BuildAvaloniaApp()=>AppBuilder.Configure<App>().UsePlatformDetect().WithInterFont().LogToTrace();
@@ -64,7 +71,7 @@ public partial class App : Application
             {
                 desktop.MainWindow = RuntimeWorkspace.Error == "" ? new Window
                 {
-                    Title = "LukkoTumbo Annotator V1.6.0 — Offline", Width = 1366, Height = 850,
+                    Title = "LukkoTumbo Annotator V1.7.0 — Offline", Width = 1366, Height = 850,
                     MinWidth = 960, MinHeight = 600, WindowState = WindowState.Maximized,
                     Content = new WorkspaceView(Program.Arguments)
                 } : RecoveryWindow(RuntimeWorkspace.Error);

@@ -84,7 +84,7 @@ public sealed class ProposalStore(PathPolicy paths)
         return runs;
     }
 
-    static bool Usable(ModelProposal p) => p.ProposalId != "" && p.ClassId is 0 or 1 && (p.HasSam || p.HasYolo) &&
+    static bool Usable(ModelProposal p) => p.ProposalId != "" && p.ClassId is 0 or 1 &&
         p.Box.Length == 4 && p.Box.All(double.IsFinite) && p.Box[2] > p.Box[0] && p.Box[3] > p.Box[1];
 
     public void Save(ImageRecord record, ProposalRun run)
@@ -132,13 +132,27 @@ public static class ProposalReview
     /// <summary>Both the polygon bounds and the box of an object count when looking for duplicates.</summary>
     public static IEnumerable<double[]> ObjectBoxes(ImageRecord r, SegmentationInstance i)
     {
+        if (i.GeometryType == "box" && LabelGeometry.ValidBox(i.LabelBox))
+        {
+            var finalBox = i.LabelBox;
+            yield return [finalBox[0] * r.Width, finalBox[1] * r.Height, finalBox[2] * r.Width, finalBox[3] * r.Height];
+            yield break;
+        }
         if (i.BoxPrompt.Length == 4) yield return i.BoxPrompt;
         if (i.PolygonPoints.Count < 3) yield break;
         var b = Polygon.Bounds(i.PolygonPoints);
         yield return [b[0] * r.Width, b[1] * r.Height, b[2] * r.Width, b[3] * r.Height];
     }
 
-    public static bool IsOpenBox(SegmentationInstance i) => i.PolygonPoints.Count == 0 && i.BoxPrompt.Length == 4;
+    public static bool IsOpenBox(SegmentationInstance i) => i.GeometryType != "box" && i.PolygonPoints.Count == 0 && i.BoxPrompt.Length == 4;
+
+    public static double[]? RefinementBox(ImageRecord record, SegmentationInstance instance)
+    {
+        if (IsOpenBox(instance)) return instance.BoxPrompt;
+        if (instance.ClassId != 0 || instance.GeometryType != "box" || !LabelGeometry.ValidBox(instance.LabelBox)) return null;
+        var box = instance.LabelBox;
+        return [box[0] * record.Width, box[1] * record.Height, box[2] * record.Width, box[3] * record.Height];
+    }
 
     static string? AcceptedId(SegmentationInstance i) =>
         i.AdditionalMetadata?.TryGetValue(Accepted, out var m) == true && m.ValueKind == JsonValueKind.Object &&
@@ -161,7 +175,7 @@ public static class ProposalReview
         if (p.Source is ModelProposal.Yolo or ModelProposal.ManualBox) return -1;
         int index = r.Instances.FindIndex(i => i.InstanceId == p.TargetInstanceId && i.ClassId == p.ClassId);
         if (p.Source == ModelProposal.ManualObject) return index;
-        bool Same(SegmentationInstance i) => IsOpenBox(i) && i.ClassId == p.ClassId && i.BoxPrompt.Zip(p.Box).All(v => Math.Abs(v.First - v.Second) < .5);
+        bool Same(SegmentationInstance i) => i.ClassId == p.ClassId && RefinementBox(r,i) is {} box && box.Zip(p.Box).All(v => Math.Abs(v.First - v.Second) < .5);
         return index >= 0 && Same(r.Instances[index]) ? index : r.Instances.FindIndex(Same);
     }
 
@@ -185,18 +199,20 @@ public static class ProposalReview
         return result;
     }
 
-    static JsonElement Provenance(ModelProposal p, bool yoloPolygon) => JsonSerializer.SerializeToElement(new
+    static JsonElement Provenance(ModelProposal p, bool yoloPolygon, bool box) => JsonSerializer.SerializeToElement(new
     {
         p.ProposalId, p.ImageSha256, p.Source, p.ClassId, p.Box, p.YoloPolygon, p.SamPolygon, p.YoloScore, p.SamScore, p.Threshold, p.YoloModel,
-        p.YoloModelSha256, p.SamModelSha256, p.ConverterVersion, p.CreatedAt, AcceptedPolygon = yoloPolygon ? "yolo" : "sam",
+        p.YoloModelSha256, p.SamModelSha256, p.ConverterVersion, p.CreatedAt, AcceptedPolygon = box ? null : yoloPolygon ? "yolo" : "sam", AcceptedGeometry = box ? "box" : "polygon",
         AcceptedAt = DateTimeOffset.UtcNow.ToString("O"), HumanEdited = false
     }, JsonData.Options);
 
     /// <returns>Index of the object that now carries the polygon.</returns>
-    public static int Accept(ImageRecord r, ModelProposal p, bool preferYolo)
+    public static int Accept(ImageRecord r, ModelProposal p, bool preferYolo, bool? useBox = null)
     {
-        if (!Open(r, p) || Decided(r).Contains(p.ProposalId)) throw new InvalidOperationException("Bu öneri artık beklemiyor");
+        if (!Open(r, p) || Decided(r).Contains(p.ProposalId)) throw new InvalidOperationException("This proposal is no longer pending");
         bool yolo = preferYolo && p.HasYolo || !p.HasSam;
+        if (useBox == false && !p.HasYolo && !p.HasSam)
+            throw new InvalidOperationException("No polygon available. Choose Box to accept the proposal box.");
         int index = TargetIndex(r, p);
         if (index < 0)
         {
@@ -204,12 +220,14 @@ public static class ProposalReview
             index = r.Instances.Count - 1;
         }
         var target = r.Instances[index];
-        target.PolygonPoints = p.Points(yolo).ToList();
+        if (useBox == true) LabelGeometry.SetBox(target, LabelGeometry.Normalize(p.Box, r), "accepted_model_box");
+        else if (useBox == false) LabelGeometry.SetPolygon(target, p.Points(yolo).ToList(), yolo ? "accepted_yolo_polygon" : "accepted_sam_polygon");
+        else target.PolygonPoints = p.Points(yolo).ToList();
         target.ReviewStatus = "pending_review";
         target.IsProposal = target.RequiresCorrection = false;
         var metadata = target.AdditionalMetadata ??= new();
         foreach (string name in new[] { "geometry_metrics", "raw_mask", "raw_overlay" }) metadata.Remove(name);
-        metadata[Accepted] = Provenance(p, yolo);
+        metadata[Accepted] = Provenance(p, yolo, useBox == true);
         if (p.GeometryMetrics is {} metrics) metadata["geometry_metrics"] = metrics.Clone();
         if (p.RawMask != "") metadata["raw_mask"] = JsonSerializer.SerializeToElement(p.RawMask);
         if (p.RawOverlay != "") metadata["raw_overlay"] = JsonSerializer.SerializeToElement(p.RawOverlay);
@@ -248,7 +266,7 @@ public static class ProposalReview
         {
             if (AcceptedId(now) is not {} id) continue;
             var old = before.Instances.FirstOrDefault(i => i.InstanceId == now.InstanceId);
-            if (old == null || AcceptedId(old) != id || old.ClassId == now.ClassId && old.PolygonPoints.SequenceEqual(now.PolygonPoints)) continue;
+            if (old == null || AcceptedId(old) != id || old.ClassId == now.ClassId && old.PolygonPoints.SequenceEqual(now.PolygonPoints) && old.LabelBox.SequenceEqual(now.LabelBox)) continue;
             var data = JsonNode.Parse(now.AdditionalMetadata![Accepted].GetRawText())!;
             data["human_edited"] = true;
             now.AdditionalMetadata[Accepted] = JsonSerializer.SerializeToElement(data);

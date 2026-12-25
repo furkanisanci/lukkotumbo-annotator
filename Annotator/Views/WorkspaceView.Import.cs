@@ -24,7 +24,7 @@ public partial class WorkspaceView
         this.FindControl<Button>("ExportWorking")!.Click+=async(_,_)=>{
             if(busy||Model.Session?.Dirty==true){Model.Message("Save Draft first; only committed complete pairs are exported");return;}
             busy=true;IsEnabled=false;
-            try{string output=await Task.Run(()=>WorkingDataset.Export(Model.Paths,Model.Records,Model.Store));if(Model.Source is {} current)Model.Open(current);Model.Message("Working export (NOT training-approved): "+output+"/export-manifest.json");}
+            try{string output=await Task.Run(()=>DualTrainingOutput.Export(Model.Paths,Model.Records,Model.Store));if(Model.Source is {} current)Model.Open(current);Model.Message("Two model outputs: "+output);}
             catch(Exception ex){Model.Message("Working export failed: "+ex.Message);}
             finally{busy=false;IsEnabled=true;Update();}
         };

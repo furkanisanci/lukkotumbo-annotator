@@ -7,7 +7,7 @@ namespace LukkoTumbo.Core;
 public sealed record DetectionModel(string File, string Sha256, int Imgsz, double[]? DemoThresholds, bool Demo, string Error)
 {
     public string Weights => "models/" + File;
-    public override string ToString() => File + (Error != "" ? " (kullanılamaz)" : Demo ? " (demo)" : "");
+    public override string ToString() => File + (Error != "" ? " (unavailable)" : Demo ? " (demo)" : "");
 }
 
 public static class ModelCatalog
@@ -30,24 +30,24 @@ public static class ModelCatalog
         {
             using var doc = JsonDocument.Parse(File.ReadAllText(backend.Read("models/" + Path.ChangeExtension(file, ".json"))));
             var data = doc.RootElement;
-            if (data.ValueKind != JsonValueKind.Object) return Fail("Model JSON'u bir nesne değil");
+            if (data.ValueKind != JsonValueKind.Object) return Fail("Model JSON is not an object");
             var missing = new[] { "dosya", "sha256", "sinif_sirasi", "imgsz" }.Where(name => !data.TryGetProperty(name, out _)).ToList();
-            if (missing.Count > 0) return Fail("Model JSON'unda eksik alan: " + string.Join(", ", missing));
+            if (missing.Count > 0) return Fail("Missing field in model JSON: " + string.Join(", ", missing));
             if (data.GetProperty("dosya").ValueKind != JsonValueKind.String || data.GetProperty("dosya").GetString() != file)
-                return Fail("\"dosya\" alanı model dosyasının adıyla aynı değil");
+                return Fail("Field \"dosya\" does not match the model file name");
             string sha = data.GetProperty("sha256").ValueKind == JsonValueKind.String ? data.GetProperty("sha256").GetString()!.ToLowerInvariant() : "";
-            if (sha.Length != 64 || !sha.All(Uri.IsHexDigit)) return Fail("\"sha256\" alanı geçersiz");
+            if (sha.Length != 64 || !sha.All(Uri.IsHexDigit)) return Fail("Field \"sha256\" is invalid");
             if (data.GetProperty("imgsz").ValueKind != JsonValueKind.Number || !data.GetProperty("imgsz").TryGetInt32(out int size) || size is < 32 or > 4096)
-                return Fail("\"imgsz\" alanı geçersiz");
+                return Fail("Field \"imgsz\" is invalid");
             var order = data.GetProperty("sinif_sirasi");
             if (order.ValueKind != JsonValueKind.Object || order.EnumerateObject().Count() != ClassNames.Length ||
                 !ClassNames.Select((name, id) => order.TryGetProperty(id.ToString(), out var value) && value.ValueKind == JsonValueKind.String && value.GetString() == name).All(x => x))
-                return Fail("Sınıf sırası 0 pothole, 1 speed_bump olmalı");
+                return Fail("Class order must be 0 pothole, 1 speed_bump");
             bool demo = data.TryGetProperty("demo_modeli", out var flag) && flag.ValueKind == JsonValueKind.True;
             return new(file, sha, size, data.TryGetProperty("secilen_demo_esigi", out var limits) ? Demo(limits) : null, demo, "");
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
-        { return Fail("Model JSON'u okunamadı: " + ex.Message); }
+        { return Fail("Cannot read model JSON: " + ex.Message); }
     }
 
     // One number for both classes, or {"cukur": x, "kasis": y}.
@@ -74,7 +74,7 @@ public static class ModelCatalog
         if (model.Error != "") throw new InvalidDataException(model.Error);
         using var stream = File.OpenRead(backend.Read(model.Weights));
         string actual = Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
-        if (actual != model.Sha256) throw new InvalidDataException($"Model reddedildi: {model.File} SHA256 değeri JSON ile uyuşmuyor");
+        if (actual != model.Sha256) throw new InvalidDataException($"Model rejected: {model.File} SHA256 does not match its JSON");
     }
 }
 
@@ -102,23 +102,23 @@ public sealed class ProtectedImages
             if (list.ValueKind == JsonValueKind.Object)
             {
                 var arrays = list.EnumerateObject().Where(p => p.Value.ValueKind == JsonValueKind.Array).ToList();
-                if (arrays.Count != 1) throw new FormatException("tek bir SHA256 listesi bekleniyor");
+                if (arrays.Count != 1) throw new FormatException("expected exactly one SHA256 list");
                 list = arrays[0].Value;
             }
-            if (list.ValueKind != JsonValueKind.Array) throw new FormatException("liste bekleniyor");
+            if (list.ValueKind != JsonValueKind.Array) throw new FormatException("expected a list");
             foreach (var item in list.EnumerateArray())
             {
                 var value = item.ValueKind == JsonValueKind.Object && item.TryGetProperty("sha256", out var inner) ? inner : item;
                 string sha = value.ValueKind == JsonValueKind.String ? value.GetString()! : "";
-                if (sha.Length != 64 || !sha.All(Uri.IsHexDigit)) throw new FormatException("geçersiz SHA256: " + item);
+                if (sha.Length != 64 || !sha.All(Uri.IsHexDigit)) throw new FormatException("invalid SHA256: " + item);
                 result.hashes.Add(sha);
             }
         }
         catch (Exception ex) when (ex is JsonException or FormatException or IOException)
-        { result.Error = "Korunan görüntü listesi okunamadı, modeller çalıştırılmaz: " + ex.Message; }
+        { result.Error = "Cannot read the protected image list, so models will not run: " + ex.Message; }
         return result;
     }
 
     /// <summary>Empty when no list is used.</summary>
-    public string Notice => Error != "" ? Error : Exists ? $"Korunan liste: {Count} görüntü. Bunlarda model çalışmaz." : "";
+    public string Notice => Error != "" ? Error : Exists ? $"Protected images: {Count}. Models do not run on them." : "";
 }

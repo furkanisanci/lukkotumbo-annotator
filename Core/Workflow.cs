@@ -18,6 +18,10 @@ public sealed class SegmentationInstance
     public int ClassId { get; set; }
     public List<NPoint> PolygonPoints { get; set; } = [];
     public double[] BoxPrompt { get; set; } = [];
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? GeometryType { get; set; }
+    public string GeometrySource { get; set; } = "";
+    public double[] LabelBox { get; set; } = [];
     public string OriginalAnnotation { get; set; } = "";
     public string ReviewStatus { get; set; } = "pending_review";
     public bool IsProposal { get; set; }
@@ -223,7 +227,7 @@ public sealed class RevisionStore(PathPolicy paths, HashSet<int> classes)
         System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(path), @"^v\d{8}\.json$");
     static int Version(string path) => int.Parse(Path.GetFileNameWithoutExtension(path)[1..], CultureInfo.InvariantCulture);
     static bool SafeDraftGeometry(SegmentationInstance instance) =>
-        instance.PolygonPoints.All(p => p is not null && double.IsFinite(p.X) && double.IsFinite(p.Y) &&
+        (instance.GeometryType != "box" || LabelGeometry.ValidBox(instance.LabelBox)) && instance.PolygonPoints.All(p => p is not null && double.IsFinite(p.X) && double.IsFinite(p.Y) &&
             p.X >= 0 && p.X <= 1 && p.Y >= 0 && p.Y <= 1);
 
     FileStream Lock(ImageRecord record)
@@ -281,7 +285,7 @@ public sealed class RevisionStore(PathPolicy paths, HashSet<int> classes)
             local.CorrectionRequired = true;
         if (local.ReviewStatus == "approved_for_training" &&
             (local.Quarantined || local.CorrectionRequired || local.Instances.Count == 0 ||
-             local.Instances.Any(i => i.RequiresCorrection || !Polygon.Valid(i.PolygonPoints))))
+             local.Instances.Any(i => i.RequiresCorrection || LabelGeometry.Bounds(i) == null)))
             local.ReviewStatus = "pending_review";
     }
 
@@ -329,6 +333,16 @@ public sealed class RevisionStore(PathPolicy paths, HashSet<int> classes)
         return export.State == "complete" ? (record, export) : null;
     }
 
+    public bool SynchronizeTraining(ImageRecord source)
+    {
+        if (!Directory.Exists(paths.Read(RevisionFolder(source)))) return false;
+        using var writeLock = Lock(source);
+        var record = LoadLatest(source);
+        if (record.AnnotationVersion == 0) return false;
+        DualTrainingOutput.Synchronize(paths, record);
+        return DualTrainingOutput.HasDetection(record);
+    }
+
     public string Save(ImageRecord record, string reviewer, bool approve)
     {
         if (approve && string.IsNullOrWhiteSpace(reviewer))
@@ -352,7 +366,7 @@ public sealed class RevisionStore(PathPolicy paths, HashSet<int> classes)
         if (!string.IsNullOrWhiteSpace(reviewer)) snapshot.Reviewer = reviewer.Trim();
         snapshot.Timestamp = DateTimeOffset.UtcNow.ToString("O");
         if (approve) snapshot.ReviewStatus = "approved_for_training";
-        else if (snapshot.ReviewStatus == "approved_for_training") snapshot.ReviewStatus = "pending_review";
+
         string folder = paths.Write(RevisionFolder(record));
         snapshot.AnnotationVersion = Directory.EnumerateFileSystemEntries(folder, "v*.json")
             .Where(RevisionName).Select(Version).DefaultIfEmpty(0).Max() + 1;
@@ -360,6 +374,7 @@ public sealed class RevisionStore(PathPolicy paths, HashSet<int> classes)
         if (approve && export.State != "complete")
             throw new InvalidOperationException("Incomplete working labels cannot be approved: " + export.Reason);
         WorkingDataset.Prepare(paths, snapshot, export);
+        DualTrainingOutput.MarkPending(paths, snapshot);
         snapshot.WorkingExport = export;
 
         string file = paths.Write(RelativePath(snapshot));
@@ -382,6 +397,7 @@ public sealed class RevisionStore(PathPolicy paths, HashSet<int> classes)
         record.Timestamp = snapshot.Timestamp;
         record.WorkingExport = export;
         WorkingDataset.Finish(paths, record, export, classes);
+        DualTrainingOutput.Synchronize(paths, record);
         return file;
     }
 }

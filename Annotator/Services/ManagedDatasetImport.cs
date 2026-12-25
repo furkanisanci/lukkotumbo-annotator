@@ -235,7 +235,21 @@ public sealed class ManagedDatasetImport(PathPolicy paths,CancellationToken canc
             if(e.Label==null){string file=paths.Write(label);Directory.CreateDirectory(Path.GetDirectoryName(file)!);if(!File.Exists(file)){using var f=new FileStream(file,FileMode.CreateNew);}else if(new FileInfo(file).Length!=0)throw new IOException("Reserved source placeholder changed");}
             var r=new ImageRecord{DatasetSource="desktop-import/"+id,SourceImageId=e.RelativeImage,Image=e.Image,SourceAnnotation=label,OriginalAnnotation=e.OriginalAnnotation,Width=e.Width,Height=e.Height,OriginalSplit=e.Split,Split=e.Split,SimilarityGroup=id+":"+e.RelativeImage,CorrectionRequired=e.Errors.Count>0,SourceFormat=e.Rows.Count>0&&e.Rows.All(o=>o.Polygon.Count>=3)&&e.Errors.Count==0?"segmentation":"detection",AdditionalMetadata=new(){{"image_sha256",JsonSerializer.SerializeToElement(e.ImageSha256)},{"import_label_errors",JsonSerializer.SerializeToElement(e.Errors)}}};
             if(imagesOnly){r.CorrectionRequired=false;r.SourceFormat="detection";r.AdditionalMetadata!.Remove("import_label_errors");r.AdditionalMetadata["source_annotations_unmapped"]=JsonSerializer.SerializeToElement(true);r.AdditionalMetadata["source_reference_rows"]=JsonSerializer.SerializeToElement(e.Rows,JsonData.Options);r.AdditionalMetadata["source_reference_classes"]=JsonSerializer.SerializeToElement(preview.Classes);r.AdditionalMetadata["source_reference_errors"]=JsonSerializer.SerializeToElement(e.Errors);}
-            int index=0;foreach(var row in imagesOnly?new List<Row>():e.Rows)r.Instances.Add(new(){InstanceId=HashText(e.RelativeImage+":"+index++)[..24],ClassId=mapping[row.SourceClassId],OriginalClass=preview.Classes[row.SourceClassId],BoxPrompt=row.Box,PolygonPoints=row.Polygon});records.Add(r);
+            int index = 0;
+            if (!imagesOnly)
+                foreach (var row in e.Rows)
+                {
+                    var instance = new SegmentationInstance
+                    {
+                        InstanceId = HashText(e.RelativeImage + ":" + index++)[..24],
+                        ClassId = mapping[row.SourceClassId],
+                        OriginalClass = preview.Classes[row.SourceClassId]
+                    };
+                    if (row.Box.Length == 4) LabelGeometry.SetBox(instance, LabelGeometry.Normalize(row.Box, r), "mapped_yolo_box");
+                    else LabelGeometry.SetPolygon(instance, row.Polygon, "mapped_yolo_polygon");
+                    r.Instances.Add(instance);
+                }
+            records.Add(r);
         }
         Write(prefix+"/import-audit-"+Guid.NewGuid().ToString("N")+".json",preview);
         cancellation.ThrowIfCancellationRequested();string temporary = manifest + "." + Guid.NewGuid().ToString("N") + ".tmp";

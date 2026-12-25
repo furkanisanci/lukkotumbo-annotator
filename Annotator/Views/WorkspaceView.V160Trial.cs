@@ -35,7 +35,7 @@ public partial class WorkspaceView
                 this.FindControl<Button>("ProposeDataset")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await Task.Delay(20);
                 while (modelCancellation != null) { gpu = Math.Max(gpu, modelProgress?.GpuPeakMib ?? 0); await Task.Delay(10); }
-                return $"{watch.Elapsed.TotalSeconds:0.0} sn, GPU tepe {gpu:0} MiB, {modelMessage}";
+                return FormattableString.Invariant($"{watch.Elapsed.TotalSeconds:0.0} s, GPU peak {gpu:0} MiB, {modelMessage}");
             }
             foreach (string mode in new[] { "A", "B" })
             {
@@ -45,16 +45,16 @@ public partial class WorkspaceView
                 this.FindControl<CheckBox>("SourceYolo")!.IsChecked = mode == "B";
                 await RequestOpenAsync(Model.Records[0]);
                 log.Add($"{mode}: {await Batch()}");
-                log.Add($"{mode} tekrar: {await Batch()}");
+                log.Add($"{mode} repeat: {await Batch()}");
                 foreach (var r in Model.Records)
                 {
                     var pending = Model.Pending(r);
-                    log.Add($"  {mode} {r.SourceImageId}: {r.Instances.Count} kutu, {pending.Count} öneri, " + string.Join(" ", pending.Select(p => $"[{p.ClassId} Y{p.YoloScore:0.00} S{p.SamScore:0.00} {p.YoloPolygon.Count}/{p.SamPolygon.Count}]")));
+                    log.Add($"  {mode} {r.SourceImageId}: boxes {r.Instances.Count}, proposals {pending.Count}, " + string.Join(" ", pending.Select(p => FormattableString.Invariant($"[{p.ClassId} Y{p.YoloScore:0.00} S{p.SamScore:0.00} {p.YoloPolygon.Count}/{p.SamPolygon.Count}]"))));
                 }
                 foreach (int index in new[] { 0, 12, 17 })
                 { await RequestOpenAsync(Model.Records[index]); await Shot($"{mode}-{index:00}"); }
                 int labels = Directory.Exists(Model.Paths.Read(WorkingDataset.LabeledRoot)) ? Directory.GetFiles(Model.Paths.Read(WorkingDataset.LabeledRoot), "*.txt", SearchOption.AllDirectories).Length : 0;
-                log.Add($"{mode}: kabul öncesi etiket dosyası {labels}");
+                log.Add($"{mode}: label files before acceptance {labels}");
             }
             this.FindControl<ComboBox>("ModelSelector")!.SelectedIndex = detectionModels.FindIndex(m => m.File != Model.ProposalModel!.File);
             log.Add($"B {Model.ProposalModel!.File}: {await Batch()}");
@@ -62,12 +62,12 @@ public partial class WorkspaceView
             await RequestOpenAsync(Model.Records[0]);
             int before = Model.CurrentPending.Count;
             await Propose([Model.Session!.Current.Width * .3, Model.Session.Current.Height * .4, Model.Session.Current.Width * .7, Model.Session.Current.Height * .8], false);
-            log.Add($"Elle SAM kutusu: öneri {before} → {Model.CurrentPending.Count}, kayıttaki nesne {Model.Session.Current.Instances.Count}, seçili kaynak {Model.SelectedProposal?.Source}");
+            log.Add($"Manual SAM box: proposals {before} → {Model.CurrentPending.Count}, objects in record {Model.Session.Current.Instances.Count}, selected source {Model.SelectedProposal?.Source}");
             Model.AcceptProposal();
             await Shot("manual-accepted");
             await SavePendingAsync();
             var saved = Model.Store.LoadLatest(Model.Source!);
-            log.Add($"Kabul ve kayıt: {saved.WorkingExport?.State}, nesne {saved.Instances.Count}, kaynak bilgisi {saved.Instances[0].AdditionalMetadata!.ContainsKey(ProposalReview.Accepted)}");
+            log.Add($"Accept and save: {saved.WorkingExport?.State}, objects {saved.Instances.Count}, provenance {saved.Instances[0].AdditionalMetadata!.ContainsKey(ProposalReview.Accepted)}");
         }
         catch (Exception ex) { log.Add("FAIL " + ex); }
         finally

@@ -15,11 +15,11 @@ public sealed class ProposalRunner(PathPolicy paths, ProposalStore store, IModel
     public async Task<ProposalProgress> Run(IReadOnlyList<ImageRecord> sources, Func<ImageRecord, ImageRecord> latest, ProposalOptions options,
         Action<ProposalProgress> report, Action<ImageRecord, ProposalRun> saved, CancellationToken cancel)
     {
-        var state = new ProposalProgress(0, sources.Count, 0, 0, 0, 0, 0, "Modeller yükleniyor...");
+        var state = new ProposalProgress(0, sources.Count, 0, 0, 0, 0, 0, "Loading models...");
         report(state);
         var protectedImages = ProtectedImages.Load(paths);
         if (protectedImages.Error != "") throw new InvalidDataException(protectedImages.Error);
-        var model = options.Yolo ? options.Model ?? throw new InvalidOperationException("YOLO için bir model seçin") : null;
+        var model = options.Yolo ? options.Model ?? throw new InvalidOperationException("Select a model for YOLO") : null;
         var versions = await backend.Load(model, cancel);
         int consecutive = 0;
         foreach (var source in sources)
@@ -47,7 +47,7 @@ public sealed class ProposalRunner(PathPolicy paths, ProposalStore store, IModel
                 // One bad image, a crash, a timeout or a GPU memory error must not end the whole run; it is retried next time.
                 state = state with { Failed = state.Failed + 1, Message = source.SourceImageId.Split(".rf.")[0] + ": " + ex.Message };
                 if (++consecutive >= MaxConsecutiveFailures)
-                    throw new InvalidOperationException($"Art arda {consecutive} görüntü başarısız oldu, iş durduruldu. Son hata: {ex.Message}", ex);
+                    throw new InvalidOperationException($"{consecutive} images failed in a row, so the job was stopped. Last error: {ex.Message}", ex);
                 try { await backend.Load(model, cancel); }
                 catch (ModelWorkerException reload) when (!reload.Fatal) { state = state with { Message = reload.Message }; }
             }
@@ -63,18 +63,19 @@ public sealed class ProposalRunner(PathPolicy paths, ProposalStore store, IModel
         byte[] bytes = await Task.Run(() => File.ReadAllBytes(paths.Read(source.Image)), cancel);
         string sha = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant(), declared = SessionStateStore.SourceHash(source);
         if (protectedImages.Blocks(sha) || declared != "" && protectedImages.Blocks(declared)) return (null, "protected", 0);
-        if (declared != "" && !declared.Equals(sha, StringComparison.OrdinalIgnoreCase)) throw new IOException("Görüntü SHA256 değeri kayıttakiyle uyuşmuyor");
+        if (declared != "" && !declared.Equals(sha, StringComparison.OrdinalIgnoreCase)) throw new IOException("Image SHA256 does not match the record");
 
         var done = (await Task.Run(() => store.Load(source), cancel)).Where(r => r.ImageSha256 == sha).SelectMany(r => r.Done).ToHashSet(StringComparer.Ordinal);
         var boxes = new List<BoxPrompt>();
         var keys = new List<string>();
         if (options.Boxes)
-            foreach (var instance in record.Instances.Where(ProposalReview.IsOpenBox))
+            foreach (var instance in record.Instances)
             {
-                string key = ProposalStore.BoxKey(sha, instance.ClassId, instance.BoxPrompt, versions.SamSha256, versions.ConverterVersion);
+                if (ProposalReview.RefinementBox(record,instance) is not {} box) continue;
+                string key = ProposalStore.BoxKey(sha, instance.ClassId, box, versions.SamSha256, versions.ConverterVersion);
                 if (done.Contains(key) || keys.Contains(key)) continue;
                 keys.Add(key);
-                boxes.Add(new(instance.InstanceId, instance.ClassId, instance.BoxPrompt));
+                boxes.Add(new(instance.InstanceId, instance.ClassId, box));
             }
         bool yolo = false;
         if (model != null)
@@ -113,7 +114,7 @@ public sealed class ProposalRunner(PathPolicy paths, ProposalStore store, IModel
                 SamModelSha256 = versions.SamSha256, ConverterVersion = versions.ConverterVersion,
                 GeometryMetrics = item.GetProperty("geometry_metrics").ValueKind == JsonValueKind.Object ? item.GetProperty("geometry_metrics").Clone() : null
             };
-            if (cid is not (0 or 1)) throw new ModelWorkerException("protocol", "Geçersiz sınıf");
+            if (cid is not (0 or 1)) throw new ModelWorkerException("protocol", "Invalid class");
             if (yolo)
             {
                 proposal.YoloScore = item.GetProperty("yolo_score").GetDouble();
@@ -122,8 +123,8 @@ public sealed class ProposalRunner(PathPolicy paths, ProposalStore store, IModel
                 proposal.YoloModel = model!.File;
                 proposal.YoloModelSha256 = versions.YoloSha256;
             }
-            else if (!boxes.Any(b => b.Target == proposal.TargetInstanceId && b.ClassId == cid)) throw new ModelWorkerException("protocol", "Bilinmeyen kutu");
-            if (!proposal.HasSam && !proposal.HasYolo) continue;
+            else if (!boxes.Any(b => b.Target == proposal.TargetInstanceId && b.ClassId == cid)) throw new ModelWorkerException("protocol", "Unknown box");
+
             proposal.ProposalId = ModelProposal.Identity(proposal);
             run.Proposals.Add(proposal);
         }

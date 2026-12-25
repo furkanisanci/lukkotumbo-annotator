@@ -12,7 +12,7 @@ $env:DOTNET_GENERATE_ASPNET_CERTIFICATE='false'
 $env:DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE='true'
 $env:TEMP=Join-Path $runtime 'temp';$env:TMP=$env:TEMP
 [IO.Directory]::CreateDirectory($env:TEMP)|Out-Null
-$release=Join-Path $runtime ('releases/v1.6.0-win-x64-'+[guid]::NewGuid().ToString('N'))
+$release=Join-Path $runtime ('releases/v1.7.0-win-x64-'+[guid]::NewGuid().ToString('N'))
 if(Test-Path -LiteralPath $release){throw 'New exclusive output required'}
 $output=Join-Path $release 'app'
 & dotnet publish (Join-Path $codeRoot 'Annotator/Annotator.csproj') --configfile (Join-Path $codeRoot 'NuGet.Config') -c Release -r win-x64 --self-contained true -p:ReleasePackage=true -p:PublishProfile=PortableWinX64 -p:NuGetAudit=false -o $output
@@ -33,7 +33,7 @@ if(Get-Command git -ErrorAction SilentlyContinue){
  }
 }
 $readme=@'
-LukkoTumbo Annotator 1.6.0 — Windows x64 portable folder
+LukkoTumbo Annotator 1.7.0 - Windows x64 portable folder
 
 Double-click app/LukkoTumboAnnotator.exe. Keep the entire app folder together.
 No .NET installation or PowerShell is needed for ordinary startup.
@@ -50,9 +50,9 @@ Dataset > Open Annotation Workspace shows the active folder. Progress / session
 shows the dataset ID, current position and last saved image.
 
 MobileSAM is optional. Use Dataset > MobileSAM backend to select a prepared
-Detector folder with local Python, CUDA, scripts and weights. V1.6.0 also uses
+Detector folder with local Python, CUDA, scripts and weights. V1.7.0 also uses
 its scripts/annotator_model_worker.py and the models folder for YOLO + SAM
-proposals; see MODEL_ONERILERI.md. A proposal becomes a label only after a
+proposals; see MODEL_PROPOSALS.md. A proposal becomes a label only after a
 person accepts it. Manual editing
 works independently of that setting. No inference runs until it is requested.
 Diagnostics are under app/.runtime/diagnostics. Extract the entire ZIP first.
@@ -63,8 +63,8 @@ available. Private distribution only; retain THIRD_PARTY_NOTICES with the app.
 '@
 [IO.File]::WriteAllText((Join-Path $release 'READ_ME_FIRST.txt'),$readme,[Text.UTF8Encoding]::new($false))
 Copy-Item -LiteralPath (Join-Path $codeRoot 'NOTICE.md') -Destination (Join-Path $release 'ANNOTATOR_NOTICE.md')
-Copy-Item -LiteralPath (Join-Path $codeRoot 'docs/ANNOTATOR_V1_5_4_WORKSPACE.md') -Destination (Join-Path $release 'RELEASE_GUIDE.md')
-Copy-Item -LiteralPath (Join-Path $codeRoot 'docs/ANNOTATOR_V1_6_0_MODEL_ONERILERI.md') -Destination (Join-Path $release 'MODEL_ONERILERI.md')
+Copy-Item -LiteralPath (Join-Path $codeRoot 'docs/ANNOTATOR_V1_7_0_DUAL_OUTPUT.md') -Destination (Join-Path $release 'RELEASE_GUIDE.md')
+Copy-Item -LiteralPath (Join-Path $codeRoot 'docs/ANNOTATOR_V1_6_0_MODEL_PROPOSALS.md') -Destination (Join-Path $release 'MODEL_PROPOSALS.md')
 $notices=Join-Path $release 'THIRD_PARTY_NOTICES.txt'
 $noticeText=New-Object Text.StringBuilder
 [void]$noticeText.AppendLine('Package license declarations and bundled copyright/license texts. Python and model weights are not included.')
@@ -88,7 +88,7 @@ $resolvedPackages=foreach($id in $dependencies | Sort-Object -Unique){
 }
 [IO.File]::WriteAllText($notices,$noticeText.ToString(),[Text.UTF8Encoding]::new($false))
 $buildMetadata=[ordered]@{
- version='1.6.0'
+ version='1.7.0'
  source_commit=$sourceCommit
  source_dirty=$sourceDirty
  dotnet_sdk=$sdk
@@ -105,7 +105,7 @@ $metadataPath=Join-Path $release 'build-metadata.json'
 $entries=Get-ChildItem -LiteralPath $output -File -Recurse|ForEach-Object {[PSCustomObject]@{file=$_.FullName.Substring($release.Length+1).Replace('\','/');sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant();bytes=$_.Length}}
 [IO.File]::WriteAllText((Join-Path $release 'release-files.json'),(ConvertTo-Json -InputObject @($entries) -Depth 4),[Text.UTF8Encoding]::new($false))
 $zip=$release+'.zip'
-Compress-Archive -LiteralPath $output,(Join-Path $release 'READ_ME_FIRST.txt'),(Join-Path $release 'ANNOTATOR_NOTICE.md'),(Join-Path $release 'RELEASE_GUIDE.md'),(Join-Path $release 'MODEL_ONERILERI.md'),(Join-Path $release 'release-files.json'),$notices,$metadataPath -DestinationPath $zip -CompressionLevel Optimal
+Compress-Archive -LiteralPath $output,(Join-Path $release 'READ_ME_FIRST.txt'),(Join-Path $release 'ANNOTATOR_NOTICE.md'),(Join-Path $release 'RELEASE_GUIDE.md'),(Join-Path $release 'MODEL_PROPOSALS.md'),(Join-Path $release 'release-files.json'),$notices,$metadataPath -DestinationPath $zip -CompressionLevel Optimal
 $zipHash=(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
 [IO.File]::WriteAllText($zip+'.sha256',($zipHash+'  '+[IO.Path]::GetFileName($zip)+[Environment]::NewLine),[Text.Encoding]::ASCII)
 Write-Output ('SHA256: '+$zipHash)

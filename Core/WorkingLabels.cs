@@ -39,7 +39,7 @@ public static class WorkingLabels
     internal static bool CanWrite(ImageRecord record, HashSet<int> classes) =>
         record.Instances.All(instance => classes.Contains(instance.ClassId)) && PendingReason(record) == "";
 
-    static string PendingReason(ImageRecord record)
+    internal static string SourceHold(ImageRecord record)
     {
         if (record.AdditionalMetadata?.ContainsKey("deleted_polygons") == true &&
             !(record.AdditionalMetadata.TryGetValue("deleted_extras_confirmed", out var confirmed) &&
@@ -52,6 +52,13 @@ public static class WorkingLabels
         if (record.Instances.Where(i => i.AdditionalMetadata?.ContainsKey("component_group_id") == true)
             .GroupBy(i => i.AdditionalMetadata!["component_group_id"].ToString()).Any(g => g.Count() > 1))
             return "Multi-component source object cannot silently become separate YOLO instances";
+        return "";
+    }
+
+    static string PendingReason(ImageRecord record)
+    {
+        string hold = SourceHold(record);
+        if (hold != "") return hold;
         if (record.Instances.Any(i => !Polygon.Valid(i.PolygonPoints)) ||
             record.Instances.Count == 0 && !(record.Negative && record.DesktopNegativeConfirmed))
             return "Unfinished or invalid geometry, or absence not explicitly confirmed";

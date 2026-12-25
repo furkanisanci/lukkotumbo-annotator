@@ -82,7 +82,7 @@ public partial class WorkspaceView
             async Task Press(Key key, KeyModifiers modifiers = KeyModifiers.None, Control? at = null)
             { (at ?? editor).Focus(); (at ?? editor).RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = key, KeyModifiers = modifiers }); await Settle(); }
             async Task Click(string name) { var button = this.FindControl<Button>(name)!; if (!button.IsEnabled) throw new InvalidOperationException("Disabled button: " + name); button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); await Task.Delay(5); await Settle(); }
-            string[] Labels() { string folder = m.Paths.Read(WorkingDataset.LabeledRoot); return Directory.Exists(folder) ? Directory.GetFiles(folder, "*.txt", SearchOption.AllDirectories) : []; }
+            string[] Labels() { string folder = m.Paths.Read(WorkingDataset.FolderFor(m.Records) + "/model-2-detection/labels"); return Directory.Exists(folder) ? Directory.GetFiles(folder, "*.txt", SearchOption.AllDirectories) : []; }
             int Revision(ImageRecord r) => m.Store.LoadLatest(r).AnnotationVersion;
 
             Check(a.IsChecked == true && b.IsChecked == true, "both sources are on by default");
@@ -138,7 +138,7 @@ public partial class WorkspaceView
             await Press(Key.A);
             Check(m.Session.Current.Instances.Count == 3 && Math.Abs(m.Session.Current.Instances[2].PolygonPoints[0].X - .08) < 1e-9, "accept uses the shown polygon");
             await Press(Key.A, KeyModifiers.Shift);
-            Check(editor.Proposals.Count == 0 && m.Session.Current.Instances.Count == 4 && m.Session.Current.Instances.All(i => i.PolygonPoints.Count >= 3), "Shift+A accepts all proposals of this image");
+            Check(editor.Proposals.Count == 0 && m.Session.Current.Instances.Count == 4 && m.Session.Current.Instances.All(i => i.ClassId == 1 ? i.GeometryType == "box" && i.PolygonPoints.Count == 0 : i.PolygonPoints.Count >= 3), "Shift+A accepts bump boxes and pothole polygons");
             await Press(Key.Z, KeyModifiers.Control);
             Check(editor.Proposals.Count == 2, "one Ctrl+Z reverts Shift+A");
             await Press(Key.Y, KeyModifiers.Control);
@@ -175,17 +175,17 @@ public partial class WorkspaceView
             string sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(m.Paths.Read(third.Image)))).ToLowerInvariant();
             File.WriteAllText(guard, $"[\"{sha}\"]");
             await Click("ProposeDataset");
-            Check(backend.Requests.Count == requests && modelMessage.Contains("4 korunan") && Revision(third) == 0, "no model runs on protected images");
-            Check(this.FindControl<TextBlock>("ProtectionNotice")! is { IsVisible: true } notice && notice.Text!.Contains("1 görüntü"), "an existing protected list is shown");
+            Check(backend.Requests.Count == requests && modelMessage.Contains("protected: 4") && Revision(third) == 0, "no model runs on protected images");
+            Check(this.FindControl<TextBlock>("ProtectionNotice")! is { IsVisible: true } notice && notice.Text!.Contains("Protected images: 1."), "an existing protected list is shown");
             File.WriteAllText(guard, "[]");
             backend.Failures.Enqueue(new ModelWorkerException("crashed", "synthetic crash"));
             int loads = backend.Loads;
             await Click("ProposeDataset");
-            Check(modelMessage.Contains("1 görüntü başarısız") && modelMessage.Contains("2 görüntü zaten işlenmişti") && backend.Loads == loads + 2 && ((Window)TopLevel.GetTopLevel(this)!).OwnedWindows.Count == 0, "batch starts without a question; a crash costs one image, finished images are skipped");
+            Check(modelMessage.Contains("failed: 1") && modelMessage.Contains("already processed: 2") && backend.Loads == loads + 2 && ((Window)TopLevel.GetTopLevel(this)!).OwnedWindows.Count == 0, "batch starts without a question; a crash costs one image, finished images are skipped");
             await Click("ProposeDataset");
-            Check(backend.Requests.Count == requests + 3 && modelMessage.Contains("3 görüntü zaten işlenmişti"), "only the failed image is repeated");
+            Check(backend.Requests.Count == requests + 3 && modelMessage.Contains("already processed: 3"), "only the failed image is repeated");
             await Click("ProposeDataset");
-            Check(backend.Requests.Count == requests + 3 && modelMessage.Contains("4 görüntü zaten işlenmişti"), "the same model, thresholds and images are skipped");
+            Check(backend.Requests.Count == requests + 3 && modelMessage.Contains("already processed: 4"), "the same model, thresholds and images are skipped");
             this.FindControl<Slider>("BumpThreshold")!.Value = .3;
             await Click("ProposeImage");
             Check(backend.Requests.Count == requests + 4, "another class threshold is a new job");
@@ -197,7 +197,7 @@ public partial class WorkspaceView
             Check(modelCancellation != null && this.FindControl<Button>("CancelProposals")!.IsVisible && this.FindControl<ProgressBar>("ProposalProgress")!.IsVisible, "progress and cancel are visible while running");
             this.FindControl<Button>("CancelProposals")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await modelTask; await running;
-            Check(modelCancellation == null && modelMessage.StartsWith("İptal edildi") && m.HasActiveDataset, "cancel ends the job without closing the dataset");
+            Check(modelCancellation == null && modelMessage.StartsWith("Cancelled") && m.HasActiveDataset, "cancel ends the job without closing the dataset");
             backend.Hold = null;
             int cancelled = backend.Requests.Count;
             await Click("ProposeDataset");
@@ -207,13 +207,13 @@ public partial class WorkspaceView
             backend.Failures.Enqueue(new ModelWorkerException("model_sha256_mismatch", "synthetic mismatch"));
             this.FindControl<Slider>("BumpThreshold")!.Value = .32;
             await Click("ProposeDataset");
-            Check(modelMessage.StartsWith("Durduruldu") && backend.Requests.Count == cancelled + 5, "a rejected model stops the whole job");
+            Check(modelMessage.StartsWith("Stopped") && backend.Requests.Count == cancelled + 5, "a rejected model stops the whole job");
 
             await RequestOpenAsync(boxed);
             var filter = this.FindControl<ComboBox>("ReviewFilter")!;
             filter.SelectedItem = PendingFilter;
             await Settle();
-            Check(visible.Count > 0 && visible.All(r => m.PendingCount(r) > 0) && !visible.Contains(boxed), "pending filter lists only images with waiting proposals");
+            Check(!filter.IsVisible && visible.Count == m.Records.Count && visible.Contains(boxed), "hidden proposal filter cannot exclude dataset images");
             filter.SelectedIndex = 0;
             await Settle();
             await RequestOpenAsync(fourth);
@@ -226,9 +226,9 @@ public partial class WorkspaceView
             await RequestOpenAsync(m.Records[3]);
             m.ConfirmNegative();
             await Press(Key.Left);
-            Check(m.Store.LoadLatest(fourth).DesktopNegativeConfirmed && Labels().Any(f => new FileInfo(f).Length == 0), "only Confirm no target objects makes a negative");
+            Check(m.Store.LoadLatest(fourth).DesktopNegativeConfirmed && Labels().Any(f => new FileInfo(f).Length == 0), "only No target objects makes a negative");
             Check(this.GetType().GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).All(f => !f.Name.Contains("AcceptDataset")) &&
-                this.FindControl<Button>("AcceptAll")!.Content!.ToString()!.Contains("Bu görüntüde"), "accept-all exists only for the open image");
+                this.FindControl<Button>("AcceptAll")!.Content!.ToString()!.Contains("in this image"), "accept-all exists only for the open image");
         }
         catch (Exception ex) { results.Add("FAIL " + ex); }
         finally

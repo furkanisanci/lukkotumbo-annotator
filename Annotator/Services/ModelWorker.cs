@@ -45,7 +45,7 @@ public sealed class ModelWorker(PathPolicy backend) : IModelBackend
 
     async Task Start()
     {
-        if (!Available(backend)) throw new ModelWorkerException("unavailable", "Model işçisi bulunamadı: " + Script);
+        if (!Available(backend)) throw new ModelWorkerException("unavailable", "Model worker not found: " + Script);
         var start = new ProcessStartInfo(backend.Read(".venv/Scripts/python.exe"))
         {
             WorkingDirectory = backend.Root, UseShellExecute = false, CreateNoWindow = true,
@@ -55,7 +55,7 @@ public sealed class ModelWorker(PathPolicy backend) : IModelBackend
         start.ArgumentList.Add("-B");
         start.ArgumentList.Add(Script);
         start.Environment["PYTHONIOENCODING"] = "utf-8";
-        var started = Process.Start(start) ?? throw new ModelWorkerException("unavailable", "Python başlatılamadı");
+        var started = Process.Start(start) ?? throw new ModelWorkerException("unavailable", "Python could not be started");
         lock (errors) errors.Clear();
         started.ErrorDataReceived += (_, e) =>
         {
@@ -76,12 +76,12 @@ public sealed class ModelWorker(PathPolicy backend) : IModelBackend
     async Task<JsonElement> Read(Process worker, int id, CancellationToken cancel)
     {
         string? line = await worker.StandardOutput.ReadLineAsync(cancel);
-        if (line == null) throw new ModelWorkerException("crashed", "Model işçisi beklenmedik biçimde kapandı. " + LastError());
+        if (line == null) throw new ModelWorkerException("crashed", "The model worker closed unexpectedly. " + LastError());
         JsonElement reply;
         try { using var doc = JsonDocument.Parse(line); reply = doc.RootElement.Clone(); }
-        catch (JsonException) { throw new ModelWorkerException("protocol", "Model işçisinden geçersiz yanıt geldi"); }
+        catch (JsonException) { throw new ModelWorkerException("protocol", "The model worker sent an invalid reply"); }
         if (!reply.TryGetProperty("id", out var number) || number.ValueKind != JsonValueKind.Number || number.GetInt32() != id)
-            throw new ModelWorkerException("protocol", "Model işçisinin yanıtı istekle eşleşmiyor");
+            throw new ModelWorkerException("protocol", "The model worker reply does not match the request");
         return reply;
     }
 
@@ -105,13 +105,13 @@ public sealed class ModelWorker(PathPolicy backend) : IModelBackend
         {
             Kill();
             cancel.ThrowIfCancellationRequested();
-            throw new ModelWorkerException("timeout", $"Model işçisi {limit.TotalSeconds:0} saniyede yanıt vermedi ve kapatıldı");
+            throw new ModelWorkerException("timeout", $"The model worker did not reply within {limit.TotalSeconds:0} seconds and was closed");
         }
         catch (Exception ex) when (ex is IOException or ModelWorkerException)
         {
             Kill();
             if (ex is ModelWorkerException) throw;
-            throw new ModelWorkerException("crashed", "Model işçisi beklenmedik biçimde kapandı. " + LastError());
+            throw new ModelWorkerException("crashed", "The model worker closed unexpectedly. " + LastError());
         }
         cancel.ThrowIfCancellationRequested();
         if (!reply.GetProperty("ok").GetBoolean())
@@ -150,7 +150,7 @@ public sealed class ModelWorker(PathPolicy backend) : IModelBackend
 
     public async Task<JsonElement> Predict(PredictRequest request, CancellationToken cancel)
     {
-        if (request.Extension is not (".jpg" or ".jpeg" or ".png")) throw new ModelWorkerException("unsupported_image", "Desteklenmeyen görüntü türü: " + request.Extension);
+        if (request.Extension is not (".jpg" or ".jpeg" or ".png")) throw new ModelWorkerException("unsupported_image", "Unsupported image type: " + request.Extension);
         await gate.WaitAsync(cancel);
         // The source image is only read. Python sees a private copy in this session's job folder; the next image overwrites it.
         string image = folder + "/input" + request.Extension;

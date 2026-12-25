@@ -37,6 +37,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject
     public string Status { get; private set; }="Offline — open a project-local desktop manifest";
     public string Reviewer { get; set; }="";
     public int ActiveClass { get; set; }
+    public bool PotholeBoxMode { get; set; }
     public int SelectedIndex { get; set; }=-1;
     public string SaveFeedback { get; private set; }="No changes to save";
     public string RevisionPath { get; private set; }="";
@@ -187,10 +188,10 @@ public sealed partial class WorkspaceViewModel : ObservableObject
     }
     public void Undo(){RequireIdle();Session?.Undo();KeepProposalSelection();PersistSession();if(SaveFeedback=="Save failed")SaveFeedback="No changes to save";Message("Undo");}
     public void Redo(){RequireIdle();Session?.Redo();KeepProposalSelection();PersistSession();if(SaveFeedback=="Save failed")SaveFeedback="No changes to save";Message("Redo");}
-    public void DeleteSelected()
+    public void DeleteSelected(bool confirmed=false)
     {
         if(Session==null||SelectedIndex<0||SelectedIndex>=Session.Current.Instances.Count)return;
-        int i=SelectedIndex;Edit(r=>{var metadata=r.AdditionalMetadata??=new();var deleted=metadata.TryGetValue("deleted_polygons",out var old)?JsonSerializer.Deserialize<List<SegmentationInstance>>(old.GetRawText(),JsonData.Options)!:new List<SegmentationInstance>();deleted.Add(JsonData.Copy(r.Instances[i]));metadata["deleted_polygons"]=JsonSerializer.SerializeToElement(deleted,JsonData.Options);metadata["deleted_extras_confirmed"]=JsonSerializer.SerializeToElement(false);r.Instances.RemoveAt(i);r.CorrectionRequired=true;});SelectedIndex=-1;Changed?.Invoke();
+        int i=SelectedIndex;Edit(r=>{var metadata=r.AdditionalMetadata??=new();var deleted=metadata.TryGetValue("deleted_polygons",out var old)?JsonSerializer.Deserialize<List<SegmentationInstance>>(old.GetRawText(),JsonData.Options)!:new List<SegmentationInstance>();deleted.Add(JsonData.Copy(r.Instances[i]));metadata["deleted_polygons"]=JsonSerializer.SerializeToElement(deleted,JsonData.Options);metadata["deleted_extras_confirmed"]=JsonSerializer.SerializeToElement(confirmed);r.Instances.RemoveAt(i);if(!confirmed)r.CorrectionRequired=true;});SelectedIndex=-1;Changed?.Invoke();
     }
     public void ResolveDeletedExtras()
     {Edit(r=>(r.AdditionalMetadata??=new())["deleted_extras_confirmed"]=JsonSerializer.SerializeToElement(true));}
@@ -205,7 +206,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject
     {Edit(r=>{r.DesktopHumanReviewed=true;r.DesktopHumanReviewedAt=DateTimeOffset.UtcNow.ToString("O");});}
     public void MarkSamFailure(string reason)
     {Edit(r=>{(r.AdditionalMetadata??=new())["sam_failure"]=JsonSerializer.SerializeToElement(new{stage="local_bridge",reason,timestamp=DateTimeOffset.UtcNow.ToString("O")});r.CorrectionRequired=true;r.CorrectionBaseline=GeometryFingerprint(r);});}
-    public static string GeometryFingerprint(ImageRecord r)=>JsonSerializer.Serialize(r.Instances.Select(i=>i.PolygonPoints),JsonData.Options);
+    public static string GeometryFingerprint(ImageRecord r)=>JsonSerializer.Serialize(r.Instances.Select(i=>new { i.GeometryType, i.LabelBox, i.PolygonPoints }),JsonData.Options);
     public void Reject()
     {Edit(r=>{r.ReviewStatus="rejected";r.Quarantined=true;if(!r.QuarantineReasons.Contains("local_soft_reject"))r.QuarantineReasons.Add("local_soft_reject");});}
     public void ConfirmNegative()
@@ -221,14 +222,16 @@ public sealed partial class WorkspaceViewModel : ObservableObject
 
     (string File, SaveOutcome Outcome) Persist(ImageRecord record, string reviewer, bool approve, bool dirty)
     {
-        bool firstWorkingSave = record.WorkingExport?.State != "complete" && Store.CanWriteOutput(record);
+        bool firstWorkingSave = record.AnnotationVersion == 0 && (Store.CanWriteOutput(record) || DualTrainingOutput.HasDetection(record));
         if (approve || dirty || firstWorkingSave)
         {
             string file = Store.Save(record, reviewer, approve);
-            return (file, record.WorkingExport?.State == "complete" ? SaveOutcome.OutputUpdated : SaveOutcome.DraftPending);
+            return (file, (record.WorkingExport?.State == "complete" || DualTrainingOutput.HasDetection(record)) ? SaveOutcome.OutputUpdated : SaveOutcome.DraftPending);
         }
+        bool pendingTraining = record.AnnotationVersion > 0 && !DualTrainingOutput.IsCurrent(Paths, record);
+        bool trainingReady = pendingTraining ? Store.SynchronizeTraining(record) : DualTrainingOutput.HasDetection(record);
         if (!Store.NeedsReconciliation(record, out bool outputCurrent))
-            return ("", outputCurrent ? SaveOutcome.OutputCurrent :
+            return ("", outputCurrent || trainingReady ? (pendingTraining ? SaveOutcome.OutputUpdated : SaveOutcome.OutputCurrent) :
                 record.AnnotationVersion > 0 ? SaveOutcome.DraftPending : SaveOutcome.NoChanges);
         return ("", Store.Reconcile(record) != null ? SaveOutcome.OutputUpdated : SaveOutcome.DraftPending);
     }

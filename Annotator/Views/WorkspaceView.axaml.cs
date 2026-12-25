@@ -27,6 +27,10 @@ public partial class WorkspaceView : UserControl
         editor=this.FindControl<AnnotationEditor>("Editor")!;editor.Workspace=Model;
         list=this.FindControl<ListBox>("ImageList")!;
         SetupImport();SetupProposals();RefreshProtection();
+        var geometry=this.FindControl<ComboBox>("PotholeGeometry")!;
+        geometry.ItemsSource=new[]{"Polygon","Box"};
+        geometry.SelectedIndex=0;
+        geometry.SelectionChanged+=(_,_)=>{Model.PotholeBoxMode=geometry.SelectedIndex==1;Update();};
         var classes=this.FindControl<ComboBox>("ClassSelector")!;classes.ItemsSource=Model.Classes.Select(c=>$"{c.Id}: {c.Name}").ToList();classes.SelectedIndex=0;
         var manifest=this.FindControl<TextBox>("ManifestPath")!;
         string initial="datasets/staging/annotator-m21b-20261017/desktop-manifest-final.json";
@@ -39,13 +43,13 @@ public partial class WorkspaceView : UserControl
         button("StartBeginning",()=>{this.FindControl<TextBox>("Search")!.Text="";this.FindControl<ComboBox>("ReviewFilter")!.SelectedIndex=0;if(Model.Records.Count>0)RequestOpen(Model.Records[0]);});
         button("NextPending",()=>JumpQueue("pending_review"));button("NextSamFailed",()=>JumpQueue("sam_failed"));button("NextCorrection",()=>JumpQueue("needs_correction"));
         button("Previous",()=>Navigate(-1));button("Next",()=>Navigate(1));button("Fit",editor.FitImage);
-        button("Undo",editor.UndoEdit);button("Redo",editor.RedoEdit);button("NewPolygon",editor.BeginPolygon);
-        button("SelectMode",editor.CancelDrawing);button("DeletePolygon",Model.DeleteSelected);
+        button("Undo",editor.UndoEdit);button("Redo",editor.RedoEdit);button("NewPolygon",editor.BeginLabel);
+        button("SelectMode",editor.CancelDrawing);button("DeletePolygon",()=>Model.DeleteSelected(true));
         button("Masks",()=>{editor.ShowMasks=!editor.ShowMasks;Update();});
         button("Boxes",()=>{editor.ShowBoxes=!editor.ShowBoxes;Update();});
         button("RawMask",()=>{editor.ShowRawMask=!editor.ShowRawMask;Update();});
         button("SetClass",()=>{Model.ChangeClass(Model.Classes[classes.SelectedIndex].Id);editor.Focus();});
-        classes.SelectionChanged+=(_,_)=>{if(classes.SelectedIndex>=0)Model.ActiveClass=Model.Classes[classes.SelectedIndex].Id;};
+        classes.SelectionChanged+=(_,_)=>{if(classes.SelectedIndex>=0){Model.ActiveClass=Model.Classes[classes.SelectedIndex].Id;geometry.IsVisible=Model.ActiveClass==0;}};
         button("RetrySave",()=>Save(false));button("Draft",()=>Save(false));button("Approve",()=>Save(true));button("Corrected",Model.Corrected);
         this.FindControl<Button>("Reject")!.Click+=async(_,_)=>await ConfirmReject();
 
@@ -93,6 +97,8 @@ public partial class WorkspaceView : UserControl
                     }
                 }
             };}
+            if(args.Contains("--verify-dual-save"))DispatcherTimer.RunOnce(()=>VerifyDual(false),TimeSpan.FromSeconds(2));
+            if(args.Contains("--verify-dual-resume"))DispatcherTimer.RunOnce(()=>VerifyDual(true),TimeSpan.FromSeconds(2));
             if(args.Contains("--ui-smoke"))DispatcherTimer.RunOnce(RunSmoke,TimeSpan.FromSeconds(2));
             if(args.Contains("--v11-ui-tests"))DispatcherTimer.RunOnce(RunUiTests,TimeSpan.FromSeconds(2));
             if(args.Contains("--sam-v2-ui-tests"))DispatcherTimer.RunOnce(RunSamV2Tests,TimeSpan.FromSeconds(2));
@@ -121,9 +127,9 @@ public partial class WorkspaceView : UserControl
             await Model.LoadAsync(path);editor.ClearImage();var state=Model.LocalSession;
             if(Model.TrackSessions){new DatasetImportService(Model.Paths).RegisterManifest(path);RuntimeWorkspace.RememberManifest(Model.Paths,path);RefreshRegistered();}
             this.FindControl<TextBox>("Search")!.Text=state.Search;
-            var filter=this.FindControl<ComboBox>("ReviewFilter")!;filter.SelectedItem=state.Filter;if(filter.SelectedIndex<0)filter.SelectedIndex=0;
+            var filter=this.FindControl<ComboBox>("ReviewFilter")!;filter.SelectedItem="All statuses";if(filter.SelectedIndex<0)filter.SelectedIndex=0;
             var sort=this.FindControl<ComboBox>("ImageSort")!;sort.SelectedItem=state.Sort;if(sort.SelectedIndex<0)sort.SelectedIndex=0;
-            var sourceClass=this.FindControl<ComboBox>("SourceClassFilter")!;sourceClass.ItemsSource=new[]{"All source classes"}.Concat(Model.Records.SelectMany(r=>r.Instances.Select(i=>i.OriginalClass)).Where(s=>s!="").Distinct().Order()).ToList();sourceClass.SelectedItem=state.SourceClass;if(sourceClass.SelectedIndex<0)sourceClass.SelectedIndex=0;
+            var sourceClass=this.FindControl<ComboBox>("SourceClassFilter")!;sourceClass.ItemsSource=new[]{"All source classes"}.Concat(Model.Records.SelectMany(r=>r.Instances.Select(i=>i.OriginalClass)).Where(s=>s!="").Distinct().Order()).ToList();sourceClass.SelectedIndex=0;if(sourceClass.SelectedIndex<0)sourceClass.SelectedIndex=0;
             editor.ShowMasks=state.ShowMasks;editor.ShowBoxes=state.ShowBoxes;editor.ShowRawMask=state.ShowRawMask;
             this.FindControl<Slider>("MaskOpacitySlider")!.Value=state.MaskOpacity;
             RefreshList();var target=Model.ResumeTarget();resumeIdentity=target?.Identity??"";
@@ -167,8 +173,8 @@ public partial class WorkspaceView : UserControl
             case Key.Left:Navigate(-1);e.Handled=true;break;
             case Key.Right:Navigate(1);e.Handled=true;break;
             case Key.F:editor.FitImage();e.Handled=true;break;
-            case Key.N:editor.BeginPolygon();Update();e.Handled=true;break;
-            case Key.Back:case Key.Delete:Safe(Model.DeleteSelected);e.Handled=true;break;
+            case Key.N:editor.BeginLabel();Update();e.Handled=true;break;
+            case Key.Back:case Key.Delete:Safe(()=>Model.DeleteSelected(true));e.Handled=true;break;
             case Key.D1:case Key.D2:Safe(()=>Model.ChangeClass(e.Key==Key.D1?0:1));e.Handled=true;break;
             case Key.O:editor.ShowMasks=!editor.ShowMasks;editor.InvalidateVisual();e.Handled=true;break;
         }
@@ -181,10 +187,8 @@ public partial class WorkspaceView : UserControl
     void RefreshList(bool navigate=false)
     {
         string filter=this.FindControl<TextBox>("Search")!.Text??"";
-        string status=this.FindControl<ComboBox>("ReviewFilter")?.SelectedItem as string??"All statuses";
-        string sourceClass=this.FindControl<ComboBox>("SourceClassFilter")?.SelectedItem as string??"All source classes";
-        visible=Sorted(Model.Records.Where(r=>r.Display.Contains(filter,StringComparison.OrdinalIgnoreCase)&&(status==PendingFilter?Model.PendingCount(r)>0:Model.Summary(r).Matches(status))&&(sourceClass=="All source classes"||r.Instances.Any(i=>i.OriginalClass==sourceClass)))).ToList();
-        loading=true;list.ItemsSource=visible.Select(r=>new ImageListRow($"{(Model.PendingCount(r) is >0 and var pending?$"[{pending}] ":"")}{(RowStatus(r)=="quarantined"?"◇":"•")} {r.SourceImageId.Split(".rf.")[0]} · {RowStatus(r)}",r.Identity+(Model.PendingCount(r) is >0 and var waiting?$"\n{waiting} öneri bekliyor":""))).ToList();loading=false;
+        visible=Sorted(Model.Records.Where(r=>r.Display.Contains(filter,StringComparison.OrdinalIgnoreCase))).ToList();
+        loading=true;list.ItemsSource=visible.Select(r=>new ImageListRow($"{(Model.PendingCount(r) is >0 and var pending?$"[{pending}] ":"")}{(RowStatus(r)=="quarantined"?"◇":"•")} {r.SourceImageId.Split(".rf.")[0]} · {RowStatus(r)}",r.Identity+(Model.PendingCount(r) is >0 and var waiting?$"\nPending proposals: {waiting}":""))).ToList();loading=false;
         RestoreSelection();Update();
         if(navigate&&!restoringPreferences&&Model.Source!=null&&!visible.Contains(Model.Source)&&visible.Count>0)_ = RequestOpenAsync(visible[0],false);
     }
@@ -207,6 +211,7 @@ public partial class WorkspaceView : UserControl
         this.FindControl<Button>("CloseDataset")!.IsEnabled=Model.HasActiveDataset&&!busy&&!prompting;
         bool editable=Model.Session!=null&&!busy&&!prompting;
         foreach(string name in new[]{"SelectMode","NewPolygon","Fit","Draft","Corrected","Reject"})this.FindControl<Button>(name)!.IsEnabled=editable;
+        this.FindControl<ComboBox>("PotholeGeometry")!.IsVisible=Model.ActiveClass==0;
         this.FindControl<Button>("ConfirmNegative")!.IsEnabled=editable&&Model.Session?.Current.Instances.Count==0;
         this.FindControl<Button>("ExportWorking")!.IsEnabled=!busy&&Model.Records.Count>0;
         this.FindControl<Button>("Undo")!.IsEnabled=!busy&&editor.CanUndo;
@@ -215,7 +220,9 @@ public partial class WorkspaceView : UserControl
         this.FindControl<Button>("SamBox")!.IsEnabled=!busy&&RuntimeWorkspace.SamAvailable(Model.Paths);
         var selector=this.FindControl<ComboBox>("ClassSelector")!;
         selector.SelectedIndex=Model.Classes.FindIndex(c=>c.Id==Model.ActiveClass);
-        this.FindControl<TextBlock>("Status")!.Text=Model.Status;
+                var statusLine=this.FindControl<TextBlock>("Status")!;
+        statusLine.Text=Model.SessionNotice.StartsWith("Session save failed",StringComparison.Ordinal) ? Model.SessionNotice : Model.Status;
+        ToolTip.SetTip(statusLine,statusLine.Text);
         this.FindControl<TextBlock>("SaveStatus")!.Text=ToolbarSaveState;
         ToolTip.SetTip(this.FindControl<TextBlock>("SaveStatus")!,Model.SaveError!=""?Model.SaveError:autoSavedUntil>DateTime.UtcNow?lastAutoSaveDetail:Model.SaveFeedback);
         this.FindControl<Button>("RetrySave")!.IsVisible=Model.SaveFeedback=="Save failed";
@@ -249,7 +256,7 @@ public partial class WorkspaceView : UserControl
         if(samInstance?.AdditionalMetadata?.TryGetValue("geometry_metrics",out var qm)==true&&qm.TryGetProperty("reasons",out var reasons))this.FindControl<TextBlock>("SamQuality")!.Text+="\nPolygon failure reasons: "+string.Join("; ",reasons.EnumerateArray().Select(x=>x.GetString()));
         if(r?.AdditionalMetadata?.TryGetValue("review_warnings",out var warnings)==true)this.FindControl<TextBlock>("SamQuality")!.Text+="\nFAMILY WARNING: "+string.Join("; ",warnings.EnumerateArray().Select(x=>x.GetString()));
         if(r?.AdditionalMetadata?.TryGetValue("sam_failure",out var failure)==true)this.FindControl<TextBlock>("SamQuality")!.Text+="\nSAM bridge failure: "+failure.GetProperty("reason").GetString();
-        this.FindControl<TextBlock>("InstanceInfo")!.Text=instance==null?"No instance selected":$"Instance {Model.SelectedIndex+1}\n{instance.ClassId}: {Model.Classes.Single(c=>c.Id==instance.ClassId).Name}\n{instance.PolygonPoints.Count} vertices";
+        this.FindControl<TextBlock>("InstanceInfo")!.Text=instance==null?"No instance selected":$"Instance {Model.SelectedIndex+1}\n{instance.ClassId}: {Model.Classes.Single(c=>c.Id==instance.ClassId).Name}\n{(instance.GeometryType=="box" ? "Box" : $"{instance.PolygonPoints.Count} vertices")}";
         foreach(var name in new[]{"SetClass","DeletePolygon","SamSelected"})this.FindControl<Button>(name)!.IsEnabled=!busy&&selected;
         this.FindControl<Button>("SamSelected")!.IsEnabled=!busy&&selected&&RuntimeWorkspace.SamAvailable(Model.Paths);
         string reason=r==null?"Open an image":busy?"Operation in progress":r.Quarantined?"Split / quarantine hold":r.CorrectionRequired||r.Instances.Any(i=>i.RequiresCorrection)?"Polygon correction required":r.ReviewStatus=="rejected"?"Record rejected":r.Instances.Count==0?"No instances":r.Instances.Any(i=>!Polygon.Valid(i.PolygonPoints))?"Valid polygons required":string.IsNullOrWhiteSpace(this.FindControl<TextBox>("Reviewer")!.Text)?"Reviewer required for approval":"";
